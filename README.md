@@ -2,7 +2,7 @@
 
 家里已有通过 EasyNVR 接入的摄像头时，可以在 NAS 应用控制台打开实时画面，按名称切换通道。应用通过控制台网关播放 EasyNVR 提供的 HLS 视频流，在观看页面沿用控制台登录。录像和回放在 EasyNVR 管理，云台可继续用米家操作。
 
-首个预览版 `0.1.0`，应用 ID `camera-viewer`，支持具备在线应用商店的 NAS App Relay v3.1 和 Linux arm64 / x64。 [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
+当前预览版 `0.1.1`，应用 ID `camera-viewer`，支持具备在线应用商店的 NAS App Relay v3.1 和 Linux arm64 / x64。 [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
 
 ## 安装和观看
 
@@ -22,13 +22,14 @@
 
 示例地址仅展示格式。每个 `id` 必须唯一，使用小写字母、数字或连字符，且以小写字母或数字开头。`hlsUrl` 填 EasyNVR 播放列表的完整 HTTP(S) 地址，使用可由 NAS 直接访问的私有 IP 或回环 IP，路径以 `.m3u8` 结尾。播放列表及其分片须来自同一主机、端口和流目录。HTTPS 地址需通过 NAS 的证书校验。
 
-地址可以带 EasyNVR 生成的签名查询参数。优先选取可在局域网内持续访问的播放地址。若签名失效，请管理员在 EasyNVR 更新地址，并替换 NAS 上的 `hlsUrl`。米家和 EasyNVR 账号由各自服务管理。
+地址可以带 EasyNVR 生成的签名查询参数，应用会在同一服务和流目录内跟随播放会话跳转。优先选取可在局域网内持续访问的播放地址。若签名失效，请管理员在 EasyNVR 更新地址，并替换 NAS 上的 `hlsUrl`。米家和 EasyNVR 账号由各自服务管理。
 
 ## 准备 EasyNVR 播放源
 
-1. 在 EasyNVR 的「设备列表 → 通道列表 → 直播预览」确认画面，选择 HLS。在提供「视频广场」的版本中，可从对应通道的直播界面切换到 HLS。 [EasyNVR 通道操作手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=22) · [视频广场手册](https://www.tsingsee.com/download/easynvr/EasyNVR-yj.pdf#page=11)
-2. 复制 HLS 播放列表的原始 `.m3u8` 地址。如果「直播共享」给出的是网页地址，可在播放 HLS 时从浏览器开发者工具的「网络」面板找出 `.m3u8` 请求。 [EasyNVR 直播共享手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=25)
-3. 使用 NAS 上能访问 EasyNVR 的环境，确认地址返回的第一行是 `#EXTM3U`，并确认视频分片可取到。跨浏览器观看优先用 H.264 视频和 AAC 音频。 [EasyNVR 编码规格](https://www.easynvr.com/download.html)
+1. 在 EasyNVR 的流媒体配置中启用 HLS。实测 v7.7.423 的 Linux ARM64 安装包默认关闭 HLS，配置文件 `configs/sms.toml` 中的 `[hlsConfig].enable` 需要改为 `true` 并应用设置。 [EasyNVR 系统设置手册](https://www.easynvr.com/doc/easynvr_use.html#_1-%E5%9F%BA%E7%A1%80%E9%85%8D%E7%BD%AE)
+2. 在「设备列表 → 通道列表 → 直播预览」确认画面，选择 HLS。在提供「视频广场」的版本中，可从对应通道的直播界面切换到 HLS。 [EasyNVR 通道操作手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=22) · [视频广场手册](https://www.tsingsee.com/download/easynvr/EasyNVR-yj.pdf#page=11)
+3. 复制 HLS 播放列表的原始 `.m3u8` 地址。如果「直播共享」给出的是网页地址，可在播放 HLS 时从浏览器开发者工具的「网络」面板找出 `.m3u8` 请求。 [EasyNVR 直播共享手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=25)
+4. 在 NAS 上确认地址返回的第一行是 `#EXTM3U`，并确认视频分片可取到。跨浏览器观看优先用 H.264 视频和 AAC 音频。 [EasyNVR 编码规格](https://www.easynvr.com/download.html)
 
 ## 小米智能摄像机 3 云台版
 
@@ -55,3 +56,5 @@ streams:
 go test ./...
 CGO_ENABLED=0 go build -trimpath -o dist/nas-camera-viewer .
 ```
+
+预览版已在 Debian ARM64 上用 EasyNVR v7.7.423 和合成 RTSP 流验证签名地址、播放列表及媒体分片。用户摄像头的当前固件仍需在实际 NAS 网络中验收。

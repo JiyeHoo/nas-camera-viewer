@@ -41,11 +41,17 @@ func TestHLSRewritesNestedPlaylistAndStreamsPrivateSegments(t *testing.T) {
 			if r.URL.RawQuery != "token=private-master" {
 				t.Error("upstream master query was lost")
 			}
-			fmt.Fprint(w, "#EXTM3U\r\n#EXT-X-STREAM-INF:BANDWIDTH=120000\r\n/hls/camera/variant\r\n")
-		case "/hls/camera/variant":
+			w.Header().Set("Set-Cookie", "upstream-test=restricted")
+			http.Redirect(w, r, "variant/master.m3u8?session_id=private-session", http.StatusFound)
+		case "/hls/camera/variant/master.m3u8":
+			if r.URL.RawQuery != "session_id=private-session" {
+				t.Error("upstream HLS session query was lost")
+			}
+			fmt.Fprint(w, "#EXTM3U\r\n#EXT-X-STREAM-INF:BANDWIDTH=120000\r\nlevel\r\n")
+		case "/hls/camera/variant/level":
 			fmt.Fprint(w, "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:2,\nsegment.ts?ticket=private-fragment\n")
-		case "/hls/camera/segment.ts", "/hls/camera/init.mp4":
-			if r.URL.Path == "/hls/camera/segment.ts" && (r.URL.RawQuery != "ticket=private-fragment" || r.Header.Get("Range") != "bytes=0-2") {
+		case "/hls/camera/variant/segment.ts", "/hls/camera/variant/init.mp4":
+			if r.URL.Path == "/hls/camera/variant/segment.ts" && (r.URL.RawQuery != "ticket=private-fragment" || r.Header.Get("Range") != "bytes=0-2") {
 				t.Error("segment token or range did not reach upstream")
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
@@ -67,7 +73,8 @@ func TestHLSRewritesNestedPlaylistAndStreamsPrivateSegments(t *testing.T) {
 
 	master := localRequest(t, routes, v.mount+"/streams/living-room/index.m3u8")
 	lines := strings.Split(master.Body.String(), "\n")
-	if master.Code != 200 || len(lines) < 3 || !strings.HasPrefix(lines[2], v.mount+"/streams/living-room/") {
+	if master.Code != 200 || len(lines) < 3 || !strings.HasPrefix(lines[2], v.mount+"/streams/living-room/") ||
+		strings.Contains(master.Body.String(), "private-session") || master.Header().Get("Set-Cookie") != "" {
 		t.Fatalf("unexpected master playlist %d %s", master.Code, master.Body.String())
 	}
 	variant := localRequest(t, routes, lines[2])
@@ -95,7 +102,11 @@ func TestHLSFailsClosedForUnapprovedReferences(t *testing.T) {
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/streams/redirect.m3u8" {
-			http.Redirect(w, r, "/streams/main.m3u8", http.StatusTemporaryRedirect)
+			http.Redirect(w, r, "/elsewhere/main.m3u8", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/streams/loop.m3u8" {
+			http.Redirect(w, r, "/streams/loop.m3u8", http.StatusTemporaryRedirect)
 			return
 		}
 		for index, line := range references {
@@ -115,7 +126,8 @@ func TestHLSFailsClosedForUnapprovedReferences(t *testing.T) {
 			t.Fatalf("unapproved playlist returned status %d", reply.Code)
 		}
 	}
-	v := testViewer(t, fmt.Sprintf(`[{"id":"b","name":"阳台","hlsUrl":%q}]`, upstream.URL+"/streams/redirect.m3u8"))
+	v := testViewer(t, fmt.Sprintf(`[{"id":"b","name":"阳台","hlsUrl":%q},{"id":"loop","name":"循环","hlsUrl":%q}]`,
+		upstream.URL+"/streams/redirect.m3u8", upstream.URL+"/streams/loop.m3u8"))
 	routes := v.routes()
 	for _, entry := range []struct {
 		path   string
@@ -123,6 +135,7 @@ func TestHLSFailsClosedForUnapprovedReferences(t *testing.T) {
 	}{
 		{"/streams/b/forged-token.ts", 404},
 		{"/streams/b/index.m3u8", 502},
+		{"/streams/loop/index.m3u8", 502},
 	} {
 		if reply := localRequest(t, routes, v.mount+entry.path); reply.Code != entry.status {
 			t.Fatalf("%s returned %d, want %d", entry.path, reply.Code, entry.status)

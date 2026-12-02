@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -11,11 +12,13 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
 	playlistLimit = 1 << 20
 	mediaLimit    = 64 << 20
+	redirectLimit = 2
 )
 
 var (
@@ -155,15 +158,9 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 		http.NotFound(w, r)
 		return
 	}
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, upstream.String(), nil)
-	if err != nil {
-		http.Error(w, "上游地址无效", http.StatusBadGateway)
-		return
-	}
-	if rangeValue := r.Header.Get("Range"); !playlist && byteRange.MatchString(rangeValue) {
-		request.Header.Set("Range", rangeValue)
-	}
-	response, err := v.client.Do(request)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	response, err := v.fetchHLS(ctx, r, base, upstream, playlist)
 	if err != nil {
 		http.Error(w, "无法连接 EasyNVR 视频流", http.StatusBadGateway)
 		return
@@ -179,10 +176,39 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 		return
 	}
 	if playlist {
-		v.servePlaylist(w, r, response, base, upstream, id)
+		v.servePlaylist(w, r, response, base, response.Request.URL, id)
 		return
 	}
-	serveMedia(w, response, upstream)
+	serveMedia(w, response, response.Request.URL)
+}
+
+func (v *viewer) fetchHLS(ctx context.Context, incoming *http.Request, base, current *url.URL, playlist bool) (*http.Response, error) {
+	for attempt := 0; ; attempt++ {
+		request, err := http.NewRequestWithContext(ctx, incoming.Method, current.String(), nil)
+		if err != nil {
+			return nil, err
+		}
+		if rangeValue := incoming.Header.Get("Range"); !playlist && byteRange.MatchString(rangeValue) {
+			request.Header.Set("Range", rangeValue)
+		}
+		response, err := v.client.Do(request)
+		if err != nil {
+			return nil, err
+		}
+		switch response.StatusCode {
+		case 301, 302, 303, 307, 308:
+		default:
+			return response, nil
+		}
+		next, err := response.Location()
+		response.Body.Close()
+		// EasyNVR appends an HLS session ID in a redirect. Keep the follow-up
+		// request within the same origin and directory as the configured stream.
+		if err != nil || attempt >= redirectLimit || !withinStream(base, next) {
+			return nil, errors.New("HLS redirect is outside the stream directory or exceeds the limit")
+		}
+		current = next
+	}
 }
 
 func (v *viewer) servePlaylist(w http.ResponseWriter, r *http.Request, response *http.Response, base, upstream *url.URL, id string) {
