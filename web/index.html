@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>摄像头监控</title>
+  <link rel="stylesheet" href="./assets/styles.css">
+  <script src="./assets/hls.min.js" defer></script>
+  <script src="./assets/app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="page-header">
+      <h1>摄像头监控</h1>
+      <button class="button" id="refresh" type="button">刷新通道</button>
+    </header>
+
+    <div class="layout">
+      <section class="preview" aria-labelledby="preview-title">
+        <header class="panel-header">
+          <h2 id="preview-title">实时画面</h2>
+          <span class="status" id="status" role="status" data-tone="idle">正在读取通道</span>
+        </header>
+        <div class="stage">
+          <video id="video" aria-label="摄像头实时画面" controls playsinline muted preload="none" hidden></video>
+          <div class="placeholder" id="placeholder">
+            <div class="placeholder-content">
+              <p class="placeholder-title" id="placeholder-title">正在读取通道</p>
+              <p class="placeholder-detail" id="placeholder-detail" hidden></p>
+              <button class="button" id="retry" type="button" hidden>重试播放</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="channels" aria-labelledby="channels-title">
+        <header class="panel-header">
+          <h2 id="channels-title">摄像头</h2>
+          <span class="channel-count" id="channel-count" hidden></span>
+        </header>
+        <ul class="channel-list" id="channel-list" aria-label="摄像头通道" hidden></ul>
+        <div class="setup" id="setup" hidden>
+          <p>请管理员编辑 NAS 上的 <code>cameras.json</code>，为每个通道填写唯一标识 <code>id</code>、名称 <code>name</code> 和 EasyNVR 的局域网 HLS 地址 <code>hlsUrl</code>，再刷新通道。</p>
+          <code class="config-path" id="setup-file" hidden></code>
+        </div>
+      </aside>
+    </div>
+    <noscript>请启用 JavaScript 以加载摄像头和视频播放器。</noscript>
+  </main>
+</body>
+</html>
