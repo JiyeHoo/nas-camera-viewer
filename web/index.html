@@ -2,50 +2,215 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>摄像头监控</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>家庭看家监控 · EasyNVR</title>
   <link rel="stylesheet" href="./assets/styles.css">
   <script src="./assets/hls.min.js" defer></script>
   <script src="./assets/app.js" defer></script>
 </head>
 <body>
-  <main class="shell">
-    <header class="page-header">
-      <h1>摄像头监控</h1>
-      <button class="button" id="refresh" type="button">刷新通道</button>
-    </header>
-
-    <div class="layout">
-      <section class="preview" aria-labelledby="preview-title">
-        <header class="panel-header">
-          <h2 id="preview-title">实时画面</h2>
-          <span class="status" id="status" role="status" data-tone="idle">正在读取通道</span>
-        </header>
-        <div class="stage">
-          <video id="video" aria-label="摄像头实时画面" controls playsinline muted preload="none" hidden></video>
-          <div class="placeholder" id="placeholder">
-            <div class="placeholder-content">
-              <p class="placeholder-title" id="placeholder-title">正在读取通道</p>
-              <p class="placeholder-detail" id="placeholder-detail" hidden></p>
-              <button class="button" id="retry" type="button" hidden>重试播放</button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <aside class="channels" aria-labelledby="channels-title">
-        <header class="panel-header">
-          <h2 id="channels-title">摄像头</h2>
-          <span class="channel-count" id="channel-count" hidden></span>
-        </header>
-        <ul class="channel-list" id="channel-list" aria-label="摄像头通道" hidden></ul>
-        <div class="setup" id="setup" hidden>
-          <p>请管理员编辑 NAS 上的 <code>cameras.json</code>，为每个通道填写唯一标识 <code>id</code>、名称 <code>name</code> 和 EasyNVR 的局域网 HLS 地址 <code>hlsUrl</code>，再刷新通道。</p>
-          <code class="config-path" id="setup-file" hidden></code>
-        </div>
-      </aside>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg></span>
+      <div><h1>家庭看家监控</h1><small>EasyNVR</small></div>
     </div>
-    <noscript>请启用 JavaScript 以加载摄像头和视频播放器。</noscript>
+    <nav class="top-tabs" aria-label="主导航">
+      <button type="button" data-view="live" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 14 8-14 8z"/></svg>实时监控</button>
+      <button type="button" data-view="recordings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>录像回放</button>
+      <button type="button" data-view="storage"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-4 2h1"/></svg>录像存储与设置</button>
+    </nav>
+    <div class="top-actions">
+      <button class="btn ghost icon" type="button" id="theme-toggle" aria-label="切换到深色模式" title="切换主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z"/></svg></button>
+      <button class="btn primary" type="button" data-add><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加摄像头</button>
+    </div>
+  </header>
+
+  <main class="content" id="content">
+    <section id="view-live" aria-label="实时监控">
+      <p class="load-note" id="live-loading" role="status">正在加载摄像头…</p>
+      <div class="notice warn wrap" id="live-error" hidden><p id="live-error-text" role="alert"></p><button type="button" class="btn" id="refresh-cameras">重新加载</button></div>
+      <div class="empty-hero" id="live-empty" hidden>
+        <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg></span>
+        <h2>添加你的第一个摄像头</h2>
+        <p>从 EasyNVR 复制播放地址，即可在电脑和手机看直播，也可把录像自动存到 NAS。</p>
+        <ol class="step-preview">
+          <li><strong>复制播放地址</strong>在 EasyNVR 的「直播分享」里复制 HLS 链接。</li>
+          <li><strong>选房间并测通</strong>填入名称和地址，让 NAS 检查画面能否连接。</li>
+          <li><strong>选择是否录像</strong>按日期保存录像，达到上限时清理最旧的片段。</li>
+        </ol>
+        <button type="button" class="btn primary large" data-add>开始 3 步添加摄像头</button>
+      </div>
+      <div class="live-layout wrap" id="live-main" hidden>
+        <section class="player-card" aria-labelledby="active-cam-title">
+          <header class="player-head">
+            <div class="control-row">
+              <h2 id="active-cam-title">实时监控</h2>
+              <span class="pill" id="live-status" role="status">等待连接</span>
+              <span class="pill rec" id="recording-status" hidden>REC <span class="tnum" id="recording-timer"></span></span>
+            </div>
+            <div class="control-row">
+              <button type="button" class="btn soft sm desktop-only" id="grid-mode" aria-pressed="false">切换四分屏</button>
+              <button type="button" class="btn ghost sm" id="reconnect">重连</button>
+            </div>
+          </header>
+          <div class="video-stage" id="video-stage" aria-label="摄像头画面"></div>
+          <div class="player-toolbar" id="player-toolbar">
+            <div class="control-row">
+              <button type="button" class="btn record-button" id="record-toggle"><i class="indicator" aria-hidden="true"></i><span id="record-toggle-text">开始录像</span></button>
+              <button type="button" class="btn" id="snapshot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 19H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2z"/><circle cx="12" cy="12" r="4"/></svg>抓拍</button>
+              <button type="button" class="btn soft" id="mute-toggle" aria-pressed="false">开启声音</button>
+              <button type="button" class="btn soft" id="fullscreen">全屏</button>
+            </div>
+            <button type="button" class="btn ghost sm" id="camera-recordings">查看本路录像 <span aria-hidden="true">→</span></button>
+          </div>
+        </section>
+        <aside class="side-panel" aria-labelledby="camera-list-title">
+          <header class="section-head"><h2 id="camera-list-title">全部摄像头</h2><button type="button" class="btn ghost sm" data-add>+ 添加</button></header>
+          <ul class="camera-list" id="camera-list"></ul>
+          <button type="button" class="disk-mini" data-view="storage" id="disk-mini" hidden>
+            <span class="spread"><strong id="disk-mini-kind">录像盘</strong><span class="tonal tnum" id="disk-mini-free"></span></span>
+            <progress id="disk-mini-bar" max="100" value="0" aria-label="录像盘已用容量"></progress>
+            <code id="disk-mini-dir"></code>
+          </button>
+        </aside>
+      </div>
+    </section>
+
+    <section id="view-recordings" class="wrap" aria-labelledby="library-title" hidden>
+      <div class="page-head"><h2 id="library-title">录像回放</h2><button type="button" class="btn ghost" id="refresh-recordings">刷新</button></div>
+      <div class="filter-card">
+        <div class="filter-row"><strong>摄像头</strong><div class="chip-row" id="camera-filter"></div></div>
+        <div class="filter-row"><strong>日期</strong><div class="chip-row" id="date-filter"></div></div>
+        <div class="filter-row"><strong>内容</strong><div class="chip-row" id="type-filter"><button type="button" class="chip" data-media-type="video" aria-pressed="true">录像片段</button><button type="button" class="chip" data-media-type="snapshot" aria-pressed="false">抓拍照片</button></div></div>
+      </div>
+      <p class="load-note" id="recordings-status" role="status" hidden></p>
+      <div class="rec-grid" id="recordings-grid"></div>
+      <nav class="pagination" id="recordings-pagination" aria-label="录像分页" hidden><button type="button" class="btn" id="previous-page">上一页</button><span id="page-label" class="tnum"></span><button type="button" class="btn" id="next-page">下一页</button></nav>
+    </section>
+
+    <section id="view-storage" class="wrap" aria-labelledby="storage-title" hidden>
+      <div class="page-head"><h2 id="storage-title">录像存储与设置</h2><button type="button" class="btn ghost" id="refresh-storage">刷新</button></div>
+      <p class="load-note" id="storage-status" role="status" hidden></p>
+      <div class="settings-grid" id="storage-settings" hidden>
+        <section class="card" aria-labelledby="disk-title">
+          <h3 id="disk-title">录像保存位置</h3>
+          <p>录像和抓拍按摄像头与日期整理，可在 NAS 文件管理中查看。</p>
+          <div class="disk-box">
+            <div class="spread"><strong id="storage-kind">当前录像目录</strong><button type="button" class="btn primary sm" id="change-folder">更换目录</button></div>
+            <code id="current-folder"></code>
+            <div class="spread disk-stats"><span id="disk-used"></span><strong class="tonal" id="disk-free"></strong></div>
+            <progress max="100" value="0" id="disk-bar" aria-label="录像盘已用容量"></progress>
+          </div>
+          <p class="notice warn" id="system-disk-warning" hidden>当前录像目录位于系统盘。系统盘空间有限，建议改用机械硬盘。</p>
+          <ul class="disk-list" id="disk-list" aria-label="可用数据盘"></ul>
+        </section>
+        <form class="card" id="storage-form">
+          <h3>循环录像与空间保护</h3>
+          <p>达到保留天数、录像容量上限或最低磁盘余量时，自动清理最旧的录像。</p>
+          <label class="field">每段录像时长<select name="sliceMinutes"><option value="5">5 分钟</option><option value="10">10 分钟</option><option value="30">30 分钟</option></select></label>
+          <label class="field">保留天数<select name="retentionDays"><option value="7">7 天</option><option value="14">14 天</option><option value="30">30 天</option><option value="0">不限天数，仍按磁盘空间清理</option></select></label>
+          <div class="two-fields">
+            <label class="field">录像最多占用（GB）<input name="maxTotalGB" type="number" min="1" step="1" required></label>
+            <label class="field">磁盘至少保留（GB）<input name="minFreeGB" type="number" min="0" step="1" required></label>
+          </div>
+          <label class="switch-row"><span><strong>优先保存为 MP4</strong><small>只有 NAS 可用 FFmpeg 时才会尝试重新封装。</small></span><input type="checkbox" name="preferMP4Remux" role="switch"></label>
+          <div class="form-actions"><button type="submit" class="btn primary" id="save-policy">保存录像策略</button></div>
+        </form>
+      </div>
+      <section class="card help-card" aria-labelledby="help-title">
+        <h3 id="help-title">接入与播放帮助</h3>
+        <details><summary>去哪里复制 EasyNVR 的 HLS 地址？</summary><p>在「基础配置 → 分发与录像」开启 HLS，然后打开「设备列表 → 通道列表 → 直播分享」，有效期选「永久」，复制 HLS 一行的地址。地址的路径结尾为 <code>.m3u8</code>，后面可以带签名参数。</p></details>
+        <details><summary>小米摄像头怎么接入 EasyNVR？</summary><p>先在 EasyNVR 的「小米」插件登录米家账号并导入摄像头。若插件无法取得画面，可在同一局域网用 go2rtc 将兼容机型的画面转为 RTSP，再把它添加到 EasyNVR，确认通道可以预览。</p></details>
+        <details><summary>测试能连通，为什么还没有画面？</summary><p>先确认 EasyNVR 的通道预览正常，分享地址仍有效。浏览器通常适合播放 H.264 视频和 AAC 音频。签名地址失效时，可在摄像头列表点「编辑」换成新地址。</p></details>
+        <details><summary>录像为什么有 MP4 和 TS 两种文件？</summary><p>NAS 有 FFmpeg 时可在保存后把 TS 封装成 MP4。TS 录像仍可在应用内通过 HLS 回放。也可以下载到本机播放器打开。</p></details>
+      </section>
+    </section>
+    <noscript>请启用 JavaScript 以使用摄像头监控。</noscript>
   </main>
+
+  <nav class="mobile-tabs" aria-label="手机导航">
+    <button type="button" data-view="live" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 4 14 8-14 8z"/></svg>监控</button>
+    <button type="button" data-view="recordings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>回放</button>
+    <button type="button" data-view="storage"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-4 2h1"/></svg>存储</button>
+  </nav>
+
+  <dialog id="wizard" aria-labelledby="wizard-title">
+    <header class="modal-head"><h2 id="wizard-title">添加摄像头</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
+    <div class="modal-body">
+      <ol class="wizard-steps" aria-label="添加进度"><li id="step-label-1">获取地址</li><li id="step-label-2">填写并测试</li><li id="step-label-3">设置录像</li></ol>
+      <div class="step-body" id="wizard-1">
+        <p>先在 EasyNVR 打开摄像头通道，按下面的路径复制播放地址。</p>
+        <ol class="guide-list">
+          <li><span class="guide-number" aria-hidden="true">1</span><div><strong>开启 HLS</strong><div class="guide-ui"><span>基础配置</span><span>分发与录像</span><b>HLS　开启</b></div></div></li>
+          <li><span class="guide-number" aria-hidden="true">2</span><div><strong>打开直播分享</strong><div class="guide-ui"><span>设备列表</span><span>通道列表</span><b>直播分享</b></div></div></li>
+          <li><span class="guide-number" aria-hidden="true">3</span><div><strong>复制 HLS 地址</strong><div class="guide-ui"><span>有效期：永久</span><b>HLS</b><code>…/index.m3u8</code></div></div></li>
+        </ol>
+        <details><summary>我的小米摄像头还没出现在 EasyNVR</summary><p>在 EasyNVR 的「小米」插件登录米家账号并导入摄像头。等通道预览有画面，再复制 HLS 地址。</p></details>
+      </div>
+      <div class="step-body" id="wizard-2" hidden>
+        <label class="field" for="wizard-name">摄像头名称</label>
+        <div class="chip-row" id="rooms" aria-label="常用房间"><button type="button" class="chip" data-room="客厅">客厅</button><button type="button" class="chip" data-room="入户门口">入户门口</button><button type="button" class="chip" data-room="儿童房">儿童房</button><button type="button" class="chip" data-room="阳台">阳台</button><button type="button" class="chip" data-room="车库">车库</button></div>
+        <input id="wizard-name" maxlength="80" required placeholder="例如：客厅">
+        <label class="field">EasyNVR HLS 地址<input id="wizard-url" type="url" placeholder="http://192.168.x.x:10000/…/index.m3u8" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off"><small>填入家里局域网 IP 或 NAS 本机 IP 的完整分享地址。</small></label>
+        <div class="control-row"><button type="button" class="btn" id="wizard-probe">一键测试画面连通</button><span id="wizard-probe-state" class="inline-status" role="status"></span></div>
+      </div>
+      <div class="step-body" id="wizard-3" hidden>
+        <p class="notice ok">NAS 已连通这个通道，可以开始观看。</p>
+        <label class="switch-row"><span><strong>自动把录像保存到 NAS</strong><small><code id="wizard-folder"></code><span id="wizard-volume"></span></small></span><input type="checkbox" id="wizard-record" role="switch"></label>
+        <div class="control-row" id="wizard-storage-setup" hidden><button type="button" class="btn" id="wizard-choose-folder">选择录像目录</button><small>也可以先添加摄像头，稍后再开启录像。</small></div>
+        <p class="notice" id="wizard-policy"></p>
+      </div>
+      <p class="notice warn" id="wizard-error" role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot"><button type="button" class="btn" id="wizard-back" hidden>上一步</button><button type="button" class="btn primary" id="wizard-next">下一步</button></footer>
+  </dialog>
+
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <header class="modal-head"><h2 id="edit-title">编辑摄像头</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
+    <form id="edit-form">
+      <div class="modal-body">
+        <label class="field">摄像头名称<input name="name" maxlength="80" required></label>
+        <label class="field">EasyNVR HLS 地址<input name="hlsUrl" type="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <div class="control-row"><button type="button" class="btn" id="edit-probe">测试画面连通</button><span id="edit-probe-state" class="inline-status" role="status"></span></div>
+        <label class="switch-row"><span><strong>自动录像</strong><small>应用运行时将此通道保存到当前录像目录。</small></span><input type="checkbox" name="recordEnabled" role="switch"></label>
+        <p class="notice warn" id="edit-error" role="alert" hidden></p>
+      </div>
+      <footer class="modal-foot split"><button type="button" class="btn danger" id="remove-camera">删除通道</button><button type="submit" class="btn primary" id="save-camera">保存修改</button></footer>
+    </form>
+  </dialog>
+
+  <dialog id="folder-dialog" aria-labelledby="folder-title">
+    <header class="modal-head"><h2 id="folder-title">选择录像目录</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
+    <div class="modal-body">
+      <div class="notice brand" id="browse-here" role="status"></div>
+      <button type="button" class="btn ghost" id="browse-up" hidden>↑ 返回上一级</button>
+      <div class="folder-list" id="folder-list"></div>
+      <form id="mkdir-form" class="inline-form" hidden><input id="folder-name" aria-label="新建文件夹名称" maxlength="80" required placeholder="新建文件夹名称"><button type="submit" class="btn">新建文件夹</button></form>
+      <p class="notice warn" id="folder-warning" hidden>此目录位于系统盘，请确认空间足够。持续录像建议使用机械硬盘。</p>
+      <p class="notice warn" id="folder-error" role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot"><button type="button" class="btn" data-close>取消</button><button type="button" class="btn primary" id="choose-folder" disabled>使用此目录</button></footer>
+  </dialog>
+
+  <dialog id="play-dialog" class="wide-dialog" aria-labelledby="play-title">
+    <header class="modal-head"><h2 id="play-title">录像回放</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
+    <div class="modal-body">
+      <div class="play-stage"><video id="recording-video" controls playsinline preload="metadata" hidden></video><img id="recording-photo" alt="监控抓拍" hidden></div>
+      <p class="notice warn" id="play-error" role="alert" hidden></p>
+      <div class="spread wrap-row">
+        <div class="chip-row" id="speed-options" aria-label="播放速度"><button type="button" class="chip" data-speed="1" aria-pressed="true">1× 原速</button><button type="button" class="chip" data-speed="2" aria-pressed="false">2× 快进</button><button type="button" class="chip" data-speed="4" aria-pressed="false">4× 速览</button></div>
+        <a class="btn primary" id="play-download">下载到本机</a>
+      </div>
+      <p class="notice" id="play-path-row" hidden>NAS 文件位置 <code id="play-path"></code></p>
+    </div>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="small-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-detail">
+    <header class="modal-head"><h2 id="confirm-title"></h2></header>
+    <div class="modal-body"><p id="confirm-detail"></p><p class="notice warn" id="confirm-error" role="alert" hidden></p></div>
+    <footer class="modal-foot"><button type="button" class="btn" autofocus data-close>取消</button><button type="button" class="btn danger" id="confirm-action">删除</button></footer>
+  </dialog>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 </body>
 </html>

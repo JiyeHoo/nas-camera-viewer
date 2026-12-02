@@ -1,60 +1,48 @@
-# EasyNVR 摄像头直播（预览）
+# EasyNVR 摄像头与录像
 
-家里已有通过 EasyNVR 接入的摄像头时，可以在 NAS 应用控制台打开实时画面，按名称切换通道。应用通过控制台网关播放 EasyNVR 提供的 HLS 视频流，在观看页面沿用控制台登录。录像和回放在 EasyNVR 管理，云台可继续用米家操作。
+在 NAS 应用控制台添加 EasyNVR 通道后，可以在电脑或手机看直播、抓拍、录制和回放。电脑支持单画面和四分屏。录像保存在 NAS 的机械硬盘上，按摄像头和日期整理，可以在应用里按日期回放，也可以从 NAS 文件管理拷走。
 
-当前预览版 `0.1.1`，应用 ID `camera-viewer`，支持具备在线应用商店的 NAS App Relay v3.1 和 Linux arm64 / x64。 [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
+应用 ID 为 `camera-viewer`。1.0.0 提供 Linux ARM64 和 x64 安装包，需要支持在线商店的 NAS App Relay v3.1 构建。 [应用商店条目](https://github.com/JiyeHoo/nas-app-store/tree/main/apps/camera-viewer) · [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
 
-## 安装和观看
+## 添加摄像头
 
-1. 在 NAS 控制台打开「应用商店」，点击「刷新商店」，安装「EasyNVR 摄像头直播（预览）」并打开。默认网关路径为 `/openclaw/apps/camera-viewer/`。
-2. 初次启动会在应用的主目录生成 `cameras.json`，文件权限为 `0600`。空通道页面会显示完整路径。管理员在 NAS 上编辑这个文件，按下方格式录入一条或多条通道。
-3. 保存文件，回到应用点击「刷新通道」，再选中摄像头播放。更新配置无需重启。
+1. 在 EasyNVR「基础配置 → 分发与录像」开启 HLS。在设备的通道页确认画面可以播放，再打开「直播分享」并复制 HLS 一行的地址。常用通道可选择「永久」有效，分享地址请保存在 NAS 的应用配置内。 [EasyNVR 使用指南](https://www.easynvr.com/doc/easynvr_use.html)
+2. 在 NAS 控制台的「应用商店」刷新并安装「EasyNVR 摄像头与录像」。打开应用，点「添加摄像头」，输入名称、粘贴刚复制的地址并测试。应用会检查 NAS 能否取得播放列表和首个视频片段。
+3. 如需自动录像，在向导最后一步开启。没有选好录像盘时可以先看直播，稍后在「录像存储与设置」选择目录，再编辑摄像头开启录像。
 
-```json
-[
-  {
-    "id": "living-room",
-    "name": "客厅",
-    "hlsUrl": "http://192.168.1.20:10000/live/example/index.m3u8"
-  }
-]
-```
+应用读取可由 NAS 访问的局域网或本机 HLS 地址。建议使用 H.264 视频和 AAC 音频，便于在更多手机和浏览器上播放。分享地址过期时，可在摄像头的「编辑」中粘贴新的地址。
 
-示例地址仅展示格式。每个 `id` 必须唯一，使用小写字母、数字或连字符，且以小写字母或数字开头。`hlsUrl` 填 EasyNVR 播放列表的完整 HTTP(S) 地址，使用可由 NAS 直接访问的私有 IP 或回环 IP，路径以 `.m3u8` 结尾。播放列表及其分片须来自同一主机、端口和流目录。HTTPS 地址需通过 NAS 的证书校验。
+## 录像、回放与存储
 
-地址可以带 EasyNVR 生成的签名查询参数，应用会在同一服务和流目录内跟随播放会话跳转。优先选取可在局域网内持续访问的播放地址。若签名失效，请管理员在 EasyNVR 更新地址，并替换 NAS 上的 `hlsUrl`。米家和 EasyNVR 账号由各自服务管理。
+- 「实时监控」可手动启停录像和抓拍。录像完成或手动停止后，片段会出现在「录像回放」。删除摄像头会保留已经保存的录像和抓拍。
+- 「录像回放」支持按摄像头、日期和内容筛选，在页面内播放、拖动进度、调整倍速和下载。
+- 「录像存储与设置」可更换目录、新建子文件夹和调整清理策略。录像按 `摄像头名/年月日/时间_摄像头名` 整理，抓拍进对应摄像头的「抓拍」目录。更换目录后，现有录像保留在原位置。
+- 默认每 10 分钟保存一段，保留 14 天，录像总量上限 300 GB，磁盘预留 20 GB。达阈值时会从应用登记的最旧录像开始清理。无法腾出足够空间时，录制会暂停，直播可继续。
+- 有 FFmpeg 时可开启自动封装 MP4，无需转码。未部署 FFmpeg 时，常见的 MPEG-TS 摄像头分片保存为 TS，浏览器同样可在回放页读取。带初始化段的 fMP4 流可直接保存为 MP4。
 
-## 准备 EasyNVR 播放源
-
-1. 在 EasyNVR 的「基础配置 → 分发与录像」启用 HLS。实测 v7.7.423 的 Linux ARM64 安装包默认关闭 HLS，对应 `configs/sms.toml` 中的 `[hlsConfig].enable`。 [EasyNVR 系统设置手册](https://www.easynvr.com/doc/easynvr_use.html#_1-%E5%9F%BA%E7%A1%80%E9%85%8D%E7%BD%AE)
-2. 在「设备列表 → 通道列表 → 直播预览」确认画面，选择 HLS。在提供「视频广场」的版本中，可从对应通道的直播界面切换到 HLS。 [EasyNVR 通道操作手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=22) · [视频广场手册](https://www.tsingsee.com/download/easynvr/EasyNVR-yj.pdf#page=11)
-3. 在 v7.7.423 的通道页打开「直播分享」，选择有效时间，从 HLS 一行复制 `.m3u8` 地址。需要持续观看时可选「永久」，保留 EasyNVR 拉流鉴权，并将分享地址保存在 NAS 的 `cameras.json`。其他版本可以从浏览器开发者工具的「网络」面板找出 HLS 播放时请求的 `.m3u8` 地址。 [EasyNVR 直播共享手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=25)
-4. 在 NAS 上确认地址返回的第一行是 `#EXTM3U`，并确认视频分片可取到。跨浏览器观看优先用 H.264 视频和 AAC 音频。 [EasyNVR 编码规格](https://www.easynvr.com/download.html)
+已有安装可以直接升级，旧 `cameras.json` 会继续读入，自动录像默认关闭。旧安装的工作目录如果位于系统盘，可以在应用中选择已授权的数据盘。录像清理依据应用私有索引，安装时应保留应用主目录作为备份的一部分。
 
 ## 小米智能摄像机 3 云台版
 
-型号 `MJSXJ15CM` 对应米家型号 `chuangmi.camera.069a01`。go2rtc 上游已将它列入兼容清单，记录的协议为 CS2/TCP，音视频编码为 HEVC 和 Opus。 [小米设备规范](https://miot-spec.org/miot-spec-v2/instance?type=urn%3Amiot-spec-v2%3Adevice%3Acamera%3A0000A01C%3Achuangmi-069a01%3A4) · [go2rtc 兼容清单](https://go2rtc.org/internal/xiaomi/DEVICES.html)
+型号 `MJSXJ15CM` 对应米家型号 `chuangmi.camera.069a01`。EasyNVR 从 v7.7.417 起支持使用小米账号接入设备。先在 EasyNVR 中登录小米账号导入设备，确认通道能预览，再获取 HLS 分享地址。当前固件的直连播放及 HLS 导出需要在实际设备上验收。 [EasyNVR 版本记录](https://www.easynvr.com/changelog.html) · [小米设备规范](https://miot-spec.org/miot-spec-v2/instance?type=urn%3Amiot-spec-v2%3Adevice%3Acamera%3A0000A01C%3Achuangmi-069a01%3A4)
 
-**优先试用 EasyNVR 内置「小米」插件。** 官方从 v7.7.417 起支持通过小米账号添加设备，v7.7.423 更新了小米设备管理。使用设备所属的米家账号在 EasyNVR 里导入摄像头，先确认通道可以预览，再按上一节确认能否提供 NAS 可读取的 HLS 地址。本型号和当前固件的插件直播、HLS 导出仍待真机确认。 [EasyNVR 版本记录](https://www.easynvr.com/changelog.html) · [EasyNVR 下载](https://www.easynvr.com/download.html)
-
-**需要单独桥接时，用 go2rtc 转 RTSP。** go2rtc 与摄像头须在同一局域网，用设备所属的米家账号授权，每次建立连接需要联网取得加密密钥。先确认 go2rtc 的 RTSP 输出能播放，再在 EasyNVR 添加 `PULL` 类型设备，最后把 EasyNVR 的 HLS 地址录入 NAS 应用。go2rtc 和 EasyNVR 共用网络命名空间时，可把 go2rtc 的 HTTP 和 RTSP 服务绑定到 `127.0.0.1`。 [米家授权与网络要求](https://go2rtc.org/internal/xiaomi/) · [go2rtc RTSP 说明](https://go2rtc.org/internal/rtsp/) · [go2rtc 访问设置](https://go2rtc.org/#security) · [EasyNVR 使用指南](https://www.easynvr.com/doc/easynvr_use.html)
-
-如果 go2rtc 中原始通道名为 `xiaomi_native`，可给 EasyNVR 使用以下兼容通道。此方式需要 go2rtc 所在主机安装 FFmpeg 5.0 或更新版本。该配置将 H.265 转成 H.264、Opus 转成 AAC，并把直播宽度设为 1280。 [go2rtc FFmpeg 配置](https://go2rtc.org/internal/ffmpeg/)
+也可以用 go2rtc 先把摄像头的视频桥接为 RTSP，再把 RTSP 加入 EasyNVR 的 `PULL` 通道。需要兼容更多浏览器时，可在 go2rtc 的主机上转为 H.264 和 AAC。原始通道名为 `xiaomi_native` 时，可以这样增加兼容通道。 [go2rtc 兼容清单](https://go2rtc.org/internal/xiaomi/DEVICES.html) · [go2rtc FFmpeg 配置](https://go2rtc.org/internal/ffmpeg/)
 
 ```yaml
 streams:
   xiaomi_compatible: 'ffmpeg:xiaomi_native#video=h264#audio=aac#width=1280'
 ```
 
-在同一网络命名空间中，EasyNVR 可使用 `rtsp://127.0.0.1:8554/xiaomi_compatible` 拉流。目标真机的当前固件、连续播放、断线重连和 EasyNVR 输出仍待联调验收。
+go2rtc 和 EasyNVR 共用网络命名空间时，EasyNVR 可从 `rtsp://127.0.0.1:8554/xiaomi_compatible` 取流。
 
-## 本地构建
+## 本地构建与运维
 
-使用 Go 1.26 或更新版本。
+需要 Go 1.26 或更新版本。应用以单个二进制运行，前端资源内置。
 
 ```sh
-go test ./...
+go test -race ./...
+mkdir -p dist
 CGO_ENABLED=0 go build -trimpath -o dist/nas-camera-viewer .
 ```
 
-预览版已在 Debian ARM64 上用 EasyNVR v7.7.423 和合成 RTSP 流验证签名地址、播放列表及媒体分片。用户摄像头的当前固件仍需在实际 NAS 网络中验收。
+控制台运行参数使用 `--home {{HOME_DIR}}` 和 `--recordings-dir {{WORKSPACE_DIR}}`。单独运行时，`--allowed-roots` 可指定逗号分隔的录像目录授权范围，`--config` 可继续指定旧摄像头配置文件。摄像头地址、录像策略和录像索引位于应用私有目录。服务绑定本机回环地址，由带登录校验的 NAS App Relay 网关提供访问。

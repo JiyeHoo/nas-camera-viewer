@@ -137,7 +137,7 @@ func (v *viewer) rewritePlaylist(body string, base, current *url.URL, id string)
 
 func (v *viewer) stream(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	cameras, err := readCameras(v.configPath)
+	cameras, err := v.cameras()
 	if err != nil {
 		http.Error(w, "未能读取摄像头配置", http.StatusServiceUnavailable)
 		return
@@ -160,13 +160,20 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	root := r.PathValue("reference") == "index.m3u8" && r.Method == http.MethodGet
 	response, err := v.fetchHLS(ctx, r, base, upstream, playlist)
 	if err != nil {
+		if root && r.Context().Err() == nil {
+			v.observeCamera(id, base.String(), false)
+		}
 		http.Error(w, "无法连接 EasyNVR 视频流", http.StatusBadGateway)
 		return
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && (playlist || response.StatusCode != http.StatusPartialContent) {
+		if root {
+			v.observeCamera(id, base.String(), false)
+		}
 		if !playlist && response.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 			w.Header().Set("Content-Range", response.Header.Get("Content-Range"))
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
@@ -176,7 +183,10 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 		return
 	}
 	if playlist {
-		v.servePlaylist(w, r, response, base, response.Request.URL, id)
+		ok := v.servePlaylist(w, r, response, base, response.Request.URL, id)
+		if root && r.Context().Err() == nil {
+			v.observeCamera(id, base.String(), ok)
+		}
 		return
 	}
 	serveMedia(w, response, response.Request.URL)
@@ -211,23 +221,24 @@ func (v *viewer) fetchHLS(ctx context.Context, incoming *http.Request, base, cur
 	}
 }
 
-func (v *viewer) servePlaylist(w http.ResponseWriter, r *http.Request, response *http.Response, base, upstream *url.URL, id string) {
+func (v *viewer) servePlaylist(w http.ResponseWriter, r *http.Request, response *http.Response, base, upstream *url.URL, id string) bool {
 	if r.Method == http.MethodHead {
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-		return
+		return true
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, playlistLimit+1))
 	if err != nil || len(body) > playlistLimit {
 		http.Error(w, "无法读取 HLS 播放列表", http.StatusBadGateway)
-		return
+		return false
 	}
 	rewritten, err := v.rewritePlaylist(string(body), base, upstream, id)
 	if err != nil {
 		http.Error(w, "返回内容不是兼容的 HLS 播放列表", http.StatusBadGateway)
-		return
+		return false
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	fmt.Fprint(w, rewritten)
+	return true
 }
 
 func serveMedia(w http.ResponseWriter, response *http.Response, upstream *url.URL) {
