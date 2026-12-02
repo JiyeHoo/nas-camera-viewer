@@ -35,6 +35,7 @@ type viewer struct {
 	sealer     cipher.AEAD
 	client     *http.Client
 	app        *application
+	managed    *managedEasyNVR
 }
 
 func main() {
@@ -45,6 +46,7 @@ func main() {
 	home := flag.String("home", "", "private application configuration directory")
 	recordingsDir := flag.String("recordings-dir", "", "default recording workspace")
 	allowedRoots := flag.String("allowed-roots", "", "comma-separated authorized storage roots")
+	managedEasyNVR := flag.Bool("managed-easynvr", true, "offer automatic EasyNVR hosting for Xiaomi onboarding")
 	flag.Parse()
 
 	addr, err := netip.ParseAddr(*host)
@@ -74,6 +76,9 @@ func main() {
 	if err := viewer.configure(homePath, *recordingsDir, *allowedRoots); err != nil {
 		log.Fatal(err)
 	}
+	if *managedEasyNVR {
+		viewer.managed = newManagedEasyNVR(homePath, *mount)
+	}
 	server := &http.Server{
 		Addr:              net.JoinHostPort(*host, strconv.Itoa(*port)),
 		Handler:           viewer.routes(),
@@ -96,6 +101,9 @@ func (v *viewer) serve(server *http.Server) error {
 	defer stop()
 	v.app.syncCameras()
 	go v.app.follow(lifetime)
+	if v.managed != nil {
+		v.managed.restore(lifetime)
+	}
 	exit := make(chan error, 1)
 	go func() { exit <- server.Serve(listener) }()
 	log.Printf("camera viewer listening on %s%s/", listener.Addr(), v.mount)
@@ -114,6 +122,9 @@ func (v *viewer) serve(server *http.Server) error {
 	}
 	if failure := <-shutdown; failure != nil {
 		server.Close()
+	}
+	if v.managed != nil {
+		v.managed.wait(deadline)
 	}
 	v.client.CloseIdleConnections()
 	if errors.Is(err, http.ErrServerClosed) {
@@ -189,6 +200,7 @@ func (v *viewer) routes() http.Handler {
 	mux.HandleFunc("GET "+v.mount+"/assets/styles.css", v.static("web/styles.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET "+v.mount+"/assets/app.js", v.static("web/app.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET "+v.mount+"/assets/hls.min.js", v.static("web/hls.min.js", "text/javascript; charset=utf-8"))
+	mux.HandleFunc("GET "+v.mount+"/assets/qrcodegen.js", v.static("web/qrcodegen.js", "text/javascript; charset=utf-8"))
 	mux.HandleFunc("GET "+v.mount+"/assets/hls-license.txt", v.static("LICENSE.hls.js", "text/plain; charset=utf-8"))
 	mux.HandleFunc("GET "+v.mount+"/assets/apache-2.0.txt", v.static("LICENSE.Apache-2.0", "text/plain; charset=utf-8"))
 	mux.HandleFunc("GET "+v.mount+"/api/cameras", v.listCameras)

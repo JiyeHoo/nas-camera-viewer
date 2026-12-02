@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>连接小米摄像头</title>
+  <link rel="stylesheet" href="./widget.css">
+  <script defer src="./widget.js"></script>
+</head>
+<body>
+  <main class="provider">
+    <header>
+      <div>
+        <h1>连接小米摄像头</h1>
+        <p>用绑定摄像头的小米账号登录，按提示完成验证，再选择要接入的设备。</p>
+      </div>
+      <a href="../">返回摄像头列表</a>
+    </header>
+    <p id="provider-status" role="status" aria-live="polite"></p>
+    <div><a id="provider-live" href="../" hidden>查看直播</a></div>
+    <iframe id="provider-widget" title="小米账号授权和设备选择" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+  </main>
+</body>
+</html>

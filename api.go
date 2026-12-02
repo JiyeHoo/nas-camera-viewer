@@ -23,6 +23,7 @@ import (
 const snapshotLimit = 4 * 1024 * 1024
 
 var errCameraNotFound = errors.New("找不到这路摄像头")
+var errManagedCameraSource = errors.New("这路摄像头由米家接入服务管理，如需重新连接，请打开小米接入向导")
 
 func (v *viewer) registerAPI(mux *http.ServeMux) {
 	prefix := v.mount + "/api/"
@@ -41,6 +42,11 @@ func (v *viewer) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+prefix+"recordings/{id}/file", v.recordingFile)
 	mux.HandleFunc("GET "+prefix+"recordings/{id}/vod.m3u8", v.recordingVOD)
 	mux.HandleFunc("DELETE "+prefix+"recordings/{id}", sameOrigin(v.deleteRecording))
+	mux.HandleFunc("GET "+prefix+"setup/xiaomi", v.xiaomiSetupStatus)
+	mux.HandleFunc("POST "+prefix+"setup/xiaomi", sameOrigin(v.xiaomiSetupStart))
+	mux.HandleFunc("GET "+prefix+"setup/xiaomi/devices", v.xiaomiSetupDevices)
+	mux.HandleFunc("POST "+prefix+"setup/xiaomi/devices", sameOrigin(v.importXiaomiSetupDevices))
+	v.registerXiaomiProvider(mux)
 }
 
 func sameOrigin(handler http.HandlerFunc) http.HandlerFunc {
@@ -113,11 +119,13 @@ type cameraEntry struct {
 	RecordMode    string     `json:"recordMode,omitempty"`
 	RecordError   string     `json:"recordError,omitempty"`
 	Online        *bool      `json:"online,omitempty"`
+	Managed       bool       `json:"managed,omitempty"`
 }
 
 func (v *viewer) cameraEntry(item camera) cameraEntry {
 	entry := cameraEntry{
 		ID: item.ID, Name: item.Name, RecordEnabled: item.RecordEnabled, SortOrder: item.SortOrder,
+		Managed: isLocalXiaomiCamera(item.ID),
 	}
 	if v.app != nil {
 		state := v.app.recorder.Status(item.ID)
@@ -189,10 +197,14 @@ func (v *viewer) cameraDetail(w http.ResponseWriter, r *http.Request) {
 		cameraError(w, err)
 		return
 	}
+	hlsURL := item.HLSURL
+	if isLocalXiaomiCamera(item.ID) {
+		hlsURL = ""
+	}
 	writeJSON(w, http.StatusOK, struct {
 		cameraEntry
 		HLSURL string `json:"hlsUrl"`
-	}{cameraEntry: v.cameraEntry(item), HLSURL: item.HLSURL})
+	}{cameraEntry: v.cameraEntry(item), HLSURL: hlsURL})
 }
 
 type cameraPatch struct {
@@ -322,12 +334,19 @@ func (v *viewer) changeCamera(w http.ResponseWriter, r *http.Request) {
 			if deleting {
 				return append(existing[:i], existing[i+1:]...), nil
 			}
+			if input.HLSURL != nil && isLocalXiaomiCamera(id) {
+				return nil, errManagedCameraSource
+			}
 			input.apply(&existing[i])
 			updated = existing[i]
 			return existing, nil
 		}
 		return nil, errCameraNotFound
 	})
+	if errors.Is(err, errManagedCameraSource) {
+		replyError(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		cameraError(w, err)
 		return

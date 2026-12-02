@@ -22,7 +22,7 @@
     </nav>
     <div class="top-actions">
       <button class="btn ghost icon" type="button" id="theme-toggle" aria-label="切换到深色模式" title="切换主题"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a8 8 0 0 1-11-11 8.5 8.5 0 1 0 11 11Z"/></svg></button>
-      <button class="btn primary" type="button" data-add><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>添加摄像头</button>
+      <button class="btn primary" type="button" data-xiaomi><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>连接小米摄像头</button>
     </div>
   </header>
 
@@ -33,13 +33,11 @@
       <div class="empty-hero" id="live-empty" hidden>
         <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg></span>
         <h2>添加你的第一个摄像头</h2>
-        <p>从 EasyNVR 复制播放地址，即可在电脑和手机看直播，也可把录像自动存到 NAS。</p>
-        <ol class="step-preview">
-          <li><strong>复制播放地址</strong>在 EasyNVR 的「直播分享」里复制 HLS 链接。</li>
-          <li><strong>选房间并测通</strong>填入名称和地址，让 NAS 检查画面能否连接。</li>
-          <li><strong>选择是否录像</strong>按日期保存录像，达到上限时清理最旧的片段。</li>
-        </ol>
-        <button type="button" class="btn primary large" data-add>开始 3 步添加摄像头</button>
+        <p>用米家账号连接小米摄像头，即可在电脑和手机查看画面。已有 EasyNVR 播放地址也可以手动添加。</p>
+        <div class="empty-actions">
+          <button type="button" class="btn primary large" data-xiaomi>连接小米摄像头</button>
+          <button type="button" class="btn large" data-add>手动添加摄像头</button>
+        </div>
       </div>
       <div class="live-layout wrap" id="live-main" hidden>
         <section class="player-card" aria-labelledby="active-cam-title">
@@ -66,7 +64,7 @@
           </div>
         </section>
         <aside class="side-panel" aria-labelledby="camera-list-title">
-          <header class="section-head"><h2 id="camera-list-title">全部摄像头</h2><button type="button" class="btn ghost sm" data-add>+ 添加</button></header>
+          <header class="section-head"><h2 id="camera-list-title">全部摄像头</h2><button type="button" class="btn ghost sm" data-add>手动添加</button></header>
           <ul class="camera-list" id="camera-list"></ul>
           <button type="button" class="disk-mini" data-view="storage" id="disk-mini" hidden>
             <span class="spread"><strong id="disk-mini-kind">录像盘</strong><span class="tonal tnum" id="disk-mini-free"></span></span>
@@ -135,6 +133,39 @@
     <button type="button" data-view="storage"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 14h18m-4 2h1"/></svg>存储</button>
   </nav>
 
+  <dialog id="xiaomi-dialog" aria-labelledby="xiaomi-title">
+    <header class="modal-head"><h2 id="xiaomi-title">连接小米摄像头</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
+    <div class="modal-body xiaomi-body">
+      <ol class="wizard-steps" id="xiaomi-steps" aria-label="连接进度"><li>准备服务</li><li>米家授权</li><li>选摄像头</li></ol>
+      <div class="xiaomi-status notice brand" id="xiaomi-status" role="status">
+        <strong id="xiaomi-phase">正在检查服务</strong>
+        <p id="xiaomi-description"></p>
+        <progress id="xiaomi-progress" aria-label="服务准备进度" hidden></progress>
+      </div>
+      <details id="xiaomi-phone" class="xiaomi-phone" hidden>
+        <summary>手机扫码继续</summary>
+        <div class="xiaomi-qr-row">
+          <canvas id="xiaomi-qr" role="img" aria-label="小米摄像头接入应用链接二维码" hidden></canvas>
+          <div><p>用连接同一局域网的手机扫码打开本应用。首次登录后点「连接小米摄像头」。米家授权请使用迅雷私有云手机入口或 HTTPS。</p><a id="xiaomi-phone-link">手机接入链接</a></div>
+        </div>
+      </details>
+      <button type="button" class="btn primary xiaomi-cta" id="xiaomi-start" hidden>安装并启动</button>
+      <section class="xiaomi-auth" id="xiaomi-auth" aria-labelledby="xiaomi-auth-title" hidden>
+        <h3 id="xiaomi-auth-title">用米家账号授权摄像头</h3>
+        <p id="xiaomi-auth-help"></p>
+        <a class="btn primary xiaomi-cta" id="xiaomi-provider" hidden referrerpolicy="no-referrer">打开 EasyNVR 授权</a>
+        <details><summary>无法完成账号验证</summary><p>请在 EasyNVR 页面完成提示的二次验证。部分固件或账号验证流程可能暂不支持。遇到这种情况，也可以用 EasyNVR 的 HLS 地址手动添加。</p></details>
+      </section>
+      <section class="xiaomi-devices" id="xiaomi-devices" aria-labelledby="xiaomi-devices-title" hidden>
+        <div class="section-head"><h3 id="xiaomi-devices-title">可添加的摄像头</h3><button type="button" class="btn sm" id="xiaomi-sync">更新设备列表</button></div>
+        <p class="inline-status" id="xiaomi-device-status" role="status" hidden></p>
+        <ul class="xiaomi-list" id="xiaomi-list" aria-label="米家摄像头"></ul>
+      </section>
+      <p class="notice warn" id="xiaomi-error" role="alert" hidden></p>
+    </div>
+    <footer class="modal-foot split xiaomi-foot"><button type="button" class="btn" id="xiaomi-manual">手动添加 HLS</button><button type="button" class="btn primary" id="xiaomi-import" disabled hidden>添加所选</button></footer>
+  </dialog>
+
   <dialog id="wizard" aria-labelledby="wizard-title">
     <header class="modal-head"><h2 id="wizard-title">添加摄像头</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
     <div class="modal-body">
@@ -170,9 +201,10 @@
     <header class="modal-head"><h2 id="edit-title">编辑摄像头</h2><button type="button" class="btn ghost icon" data-close aria-label="关闭">×</button></header>
     <form id="edit-form">
       <div class="modal-body">
+        <p class="notice brand" id="edit-managed" hidden>通过米家接入</p>
         <label class="field">摄像头名称<input name="name" maxlength="80" required></label>
-        <label class="field">EasyNVR HLS 地址<input name="hlsUrl" type="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
-        <div class="control-row"><button type="button" class="btn" id="edit-probe">测试画面连通</button><span id="edit-probe-state" class="inline-status" role="status"></span></div>
+        <label class="field" id="edit-hls-field">EasyNVR HLS 地址<input name="hlsUrl" type="url" maxlength="2048" required spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+        <div class="control-row" id="edit-probe-row"><button type="button" class="btn" id="edit-probe">测试画面连通</button><span id="edit-probe-state" class="inline-status" role="status"></span></div>
         <label class="switch-row"><span><strong>自动录像</strong><small>应用运行时将此通道保存到当前录像目录。</small></span><input type="checkbox" name="recordEnabled" role="switch"></label>
         <p class="notice warn" id="edit-error" role="alert" hidden></p>
       </div>

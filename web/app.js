@@ -66,9 +66,9 @@ function pending(control, work) {
   });
 }
 
-async function api(path, {method = 'GET', json, blob} = {}) {
+async function api(path, {method = 'GET', json, blob, timeout = 30000} = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const headers = {Accept:'application/json'};
     let body;
@@ -564,12 +564,17 @@ async function openEdit(id, control) {
     try {
       const result = await api(cameraPath(id));
       const camera = result.camera ?? result;
-      if (!camera?.id || typeof camera.hlsUrl !== 'string') throw new Error('无法读取这台摄像头的设置。');
+      if (!camera?.id || (camera.managed !== true && typeof camera.hlsUrl !== 'string')) throw new Error('无法读取这台摄像头的设置。');
+      state.editManaged = camera.managed === true;
       editForm.elements.name.value = camera.name;
-      editForm.elements.hlsUrl.value = camera.hlsUrl;
+      editForm.elements.hlsUrl.value = state.editManaged ? '' : camera.hlsUrl;
+      editForm.elements.hlsUrl.disabled = state.editManaged;
+      editForm.elements.hlsUrl.required = !state.editManaged;
       editForm.elements.recordEnabled.checked = Boolean(camera.recordEnabled);
       state.editId = camera.id;
-      state.editURL = camera.hlsUrl;
+      state.editURL = editForm.elements.hlsUrl.value;
+      $('edit-managed').hidden = !state.editManaged;
+      $('edit-hls-field').hidden = $('edit-probe-row').hidden = state.editManaged;
       $('edit-title').textContent = `编辑 ${camera.name}`;
       showProbe('edit-probe-state');
       message('edit-error');
@@ -582,9 +587,10 @@ function saveCamera(event) {
   event.preventDefault();
   const id = state.editId;
   if (!id) return;
-  const json = {name:editForm.elements.name.value.trim(), hlsUrl:editForm.elements.hlsUrl.value.trim(), recordEnabled:editForm.elements.recordEnabled.checked};
-  const urlChanged = json.hlsUrl !== state.editURL;
-  if (!urlChanged) delete json.hlsUrl;
+  const hlsUrl = editForm.elements.hlsUrl.value.trim();
+  const urlChanged = !state.editManaged && hlsUrl !== state.editURL;
+  const json = {name:editForm.elements.name.value.trim(), recordEnabled:editForm.elements.recordEnabled.checked};
+  if (urlChanged) json.hlsUrl = hlsUrl;
   return pending($('save-camera'),async () => {
     message('edit-error');
     try {
@@ -936,12 +942,314 @@ function openPlayback(item) {
   }});
 }
 
+const xiaomiPath = 'setup/xiaomi';
+const appRootURL = new URL('./',location.href);
+const xiaomiProviderPath = new URL('xiaomi-provider/',appRootURL).pathname;
+const xiaomiResume = `camera-viewer-xiaomi:${appRootURL.pathname}`;
+const maxXiaomiSelection = 5;
+const xiaomiPhases = {
+  checking: ['正在检查服务', 'brand'],
+  available: ['准备 EasyNVR 服务', 'brand', '安装并启动'],
+  installing: ['正在安装 EasyNVR', 'brand'],
+  starting: ['正在启动 EasyNVR', 'brand'],
+  ready: ['EasyNVR 服务已就绪', 'ok'],
+  unavailable: ['这台 NAS 暂时无法自动连接小米摄像头', 'warn'],
+  error: ['暂时无法连接 EasyNVR', 'warn', '重试'],
+};
+const xiaomi = {generation:0, phase:'checking', selected:new Set(), items:[], poll:0, checking:false};
+const xiaomiDialog = $('xiaomi-dialog');
+const xiaomiPollError = '暂时无法读取安装进度，正在重试。';
+const busyXiaomi = () => ['installing','starting'].includes(xiaomi.phase);
+
+function localSetupURL(value) {
+  if (typeof value !== 'string' || !value || value.length > 2048 || /[\s\\\u0000-\u001f\u007f]/.test(value)) return '';
+  try {
+    const url = new URL(value,appRootURL);
+    if (url.origin !== appRootURL.origin || !['http:','https:'].includes(url.protocol) || url.username || url.password ||
+        url.pathname !== xiaomiProviderPath || url.search || url.hash) return '';
+    return url.href;
+  } catch { return ''; }
+}
+
+function paintXiaomiStep() {
+  const step = xiaomi.phase === 'ready' ? (xiaomi.items.length ? 3 : 2) : 1;
+  Array.from($('xiaomi-steps').children).forEach((label,index) => {
+    label.classList.toggle('done',index < step - 1);
+    if (index === step - 1) label.setAttribute('aria-current','step');
+    else label.removeAttribute('aria-current');
+  });
+}
+
+function paintXiaomiSelection() {
+  const count = xiaomi.selected.size;
+  const action = $('xiaomi-import');
+  const working = action.hasAttribute('aria-busy') || $('xiaomi-sync').hasAttribute('aria-busy');
+  action.hidden = xiaomi.phase !== 'ready' || !xiaomi.items.some(item => !item.added);
+  action.disabled = !count || working;
+  action.textContent = count ? `添加所选（${count}）` : '添加所选';
+  for (const choice of $('xiaomi-list').querySelectorAll('input')) {
+    choice.disabled = working || choice.dataset.added === 'true' || (!choice.checked && count >= maxXiaomiSelection);
+  }
+}
+
+function paintXiaomiStatus(data) {
+  xiaomi.phase = Object.hasOwn(xiaomiPhases,data?.phase) ? data.phase : 'error';
+  xiaomi.retryCheck = Boolean(data?.retryCheck);
+  const [heading,tone,action] = xiaomiPhases[xiaomi.phase];
+  $('xiaomi-status').className = `xiaomi-status notice ${tone}`;
+  $('xiaomi-phase').textContent = heading;
+  $('xiaomi-description').textContent = typeof data?.message === 'string' ? data.message : '';
+  $('xiaomi-progress').hidden = !busyXiaomi();
+  $('xiaomi-start').hidden = !action;
+  $('xiaomi-start').textContent = xiaomi.retryCheck ? '重新检查' : action || '安装并启动';
+  const isReady = xiaomi.phase === 'ready';
+  const setup = isReady ? localSetupURL(data.setupUrl) : '';
+  const link = $('xiaomi-provider');
+  if (setup && window.isSecureContext) link.href = setup;
+  else link.removeAttribute('href');
+  link.hidden = !setup || !window.isSecureContext;
+  $('xiaomi-auth').hidden = !isReady;
+  $('xiaomi-auth-help').textContent = !window.isSecureContext
+    ? '请在手机的迅雷私有云入口打开本应用，或使用已配置 HTTPS 的 NAS 地址授权。授权后可以在当前页面更新设备列表。'
+    : setup
+      ? '在授权页登录绑定设备的米家账号，选择要接入的摄像头，再按提示查看直播或返回本应用。'
+      : '暂未取得授权入口。如已完成授权，可更新设备列表。';
+  $('xiaomi-devices').hidden = !isReady;
+  paintXiaomiStep();
+  paintXiaomiSelection();
+}
+
+function renderXiaomiDevices() {
+  const nodes = xiaomi.items.map(camera => {
+    const item = element('li');
+    const row = element('label','xiaomi-device');
+    const choice = element('input');
+    choice.type = 'checkbox';
+    choice.checked = camera.added || xiaomi.selected.has(camera.id);
+    choice.dataset.added = String(Boolean(camera.added));
+    choice.addEventListener('change',() => {
+      if (choice.checked) xiaomi.selected.add(camera.id);
+      else xiaomi.selected.delete(camera.id);
+      paintXiaomiSelection();
+    });
+    const label = element('div');
+    const status = element('small',undefined,camera.added ? '已添加' : camera.online === true ? '在线' : camera.online === false ? '离线' : '状态待确认');
+    status.dataset.online = String(camera.online === true && !camera.added);
+    label.append(element('h4',undefined,camera.name),status);
+    row.append(choice,label);
+    item.append(row);
+    return item;
+  });
+  $('xiaomi-list').replaceChildren(...nodes);
+  paintXiaomiSelection();
+  paintXiaomiStep();
+}
+
+async function syncXiaomi() {
+  if (xiaomi.phase !== 'ready' || !xiaomiDialog.open) return;
+  const generation = xiaomi.generation;
+  return pending($('xiaomi-sync'),async () => {
+    paintXiaomiSelection();
+    message('xiaomi-device-status','正在读取米家摄像头…');
+    message('xiaomi-error');
+    try {
+      const data = await api(`${xiaomiPath}/devices`);
+      if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+      if (!Array.isArray(data.items)) throw new Error('无法读取设备列表，请稍后重试。');
+      xiaomi.items = data.items.filter(item => typeof item?.id === 'string' && item.id && typeof item.name === 'string' && item.name);
+      const selectable = new Set(xiaomi.items.filter(item => !item.added).map(item => item.id));
+      xiaomi.selected = new Set([...xiaomi.selected].filter(id => selectable.has(id)));
+      renderXiaomiDevices();
+      message('xiaomi-device-status',selectable.size > maxXiaomiSelection ? '每次最多添加 5 路。' : selectable.size ? '' : xiaomi.items.length ? '这些摄像头已添加。' : '暂未找到摄像头。请确认在 EasyNVR 完成米家授权，再更新设备列表。');
+    } catch (error) {
+      if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+      message('xiaomi-device-status',error.message);
+    }
+  })?.then(paintXiaomiSelection);
+}
+
+function queueXiaomiStatus() {
+  clearTimeout(xiaomi.poll);
+  if (xiaomiDialog.open && !document.hidden && busyXiaomi()) {
+    xiaomi.poll = setTimeout(() => void checkXiaomiStatus(),2400);
+  }
+}
+
+async function checkXiaomiStatus({sync = false} = {}) {
+  if (!xiaomiDialog.open || xiaomi.checking || document.hidden) return;
+  const generation = xiaomi.generation;
+  xiaomi.checking = true;
+  try {
+    const data = await api(xiaomiPath);
+    if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+    if ($('xiaomi-error').textContent === xiaomiPollError) message('xiaomi-error');
+    const wasReady = xiaomi.phase === 'ready';
+    if (!(xiaomi.starting && data.phase === 'available')) paintXiaomiStatus(data);
+    if (xiaomi.phase === 'ready' && (sync || !wasReady)) void syncXiaomi();
+  } catch (error) {
+    if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+    if (busyXiaomi()) message('xiaomi-error',xiaomiPollError);
+    else paintXiaomiStatus({phase:'error',message:error.message,retryCheck:true});
+  } finally {
+    if (generation === xiaomi.generation) {
+      xiaomi.checking = false;
+      queueXiaomiStatus();
+    }
+  }
+}
+
+function openXiaomi() {
+  if (xiaomiDialog.open) return;
+  xiaomi.generation++;
+  xiaomi.checking = xiaomi.starting = false;
+  xiaomi.items = [];
+  xiaomi.selected.clear();
+  message('xiaomi-error');
+  message('xiaomi-device-status');
+  paintXiaomiStatus({phase:'checking'});
+  renderXiaomiDevices();
+  updateXiaomiPhoneLink();
+  showDialog('xiaomi-dialog');
+  void checkXiaomiStatus();
+}
+
+function startXiaomi() {
+  if (xiaomi.retryCheck) return pending($('xiaomi-start'),() => checkXiaomiStatus({sync:true}));
+  const generation = xiaomi.generation;
+  return pending($('xiaomi-start'),async () => {
+    xiaomi.starting = true;
+    message('xiaomi-error');
+    paintXiaomiStatus({phase:'installing',message:'NAS 正在准备官方 EasyNVR 服务。可以关闭窗口，稍后回来查看进度。'});
+    queueXiaomiStatus();
+    try {
+      const data = await api(xiaomiPath,{method:'POST',json:{}});
+      if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+      if (data.phase) {
+        const wasReady = xiaomi.phase === 'ready';
+        paintXiaomiStatus(data);
+        if (xiaomi.phase === 'ready' && !wasReady) void syncXiaomi();
+      } else void checkXiaomiStatus();
+    } catch (error) {
+      if (generation === xiaomi.generation && xiaomiDialog.open) paintXiaomiStatus({phase:'error',message:error.message});
+    } finally {
+      if (generation === xiaomi.generation) {
+        xiaomi.starting = false;
+        queueXiaomiStatus();
+      }
+    }
+  });
+}
+
+function importXiaomi() {
+  const ids = [...xiaomi.selected];
+  const generation = xiaomi.generation;
+  if (!ids.length || xiaomi.phase !== 'ready') return;
+  const before = new Set(state.cameras.map(camera => camera.id));
+  return pending($('xiaomi-import'),async () => {
+    paintXiaomiSelection();
+    message('xiaomi-error');
+    try {
+      const result = await api(`${xiaomiPath}/devices`,{method:'POST',json:{ids},timeout:40000});
+      if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
+      if (!Number.isInteger(result.added) || result.added < 0) throw new Error('无法确认添加结果，请更新设备列表后重试。');
+      if (result.failed > 0) {
+        if (result.added) await loadCameras({newCamera:before});
+        await syncXiaomi();
+        if (generation === xiaomi.generation && xiaomiDialog.open) message('xiaomi-error',`已添加 ${result.added} 路，${result.failed} 路暂时未连通。请重试剩余摄像头。`);
+        return;
+      }
+      if (!result.added) {
+        await syncXiaomi();
+        message('xiaomi-error','没有新增摄像头，请核对列表中的添加状态。');
+        return;
+      }
+      xiaomiDialog.close();
+      state.quad = false;
+      setView('live');
+      await loadCameras({newCamera:before});
+      toast(`已添加 ${result.added} 路小米摄像头。`);
+    } catch (error) {
+      if (generation === xiaomi.generation && xiaomiDialog.open) message('xiaomi-error',error.message);
+    }
+  })?.then(paintXiaomiSelection);
+}
+
+function updateXiaomiPhoneLink() {
+  const host = appRootURL.hostname.replace(/^\[|\]$|\.$/g,'').toLowerCase();
+  const link = $('xiaomi-phone-link');
+  const phone = $('xiaomi-phone');
+  const local = /(?:^|\.)localhost$|^127\.|^0\.0\.0\.0$|^::(?:1|$)|^::ffff:7f/i.test(host);
+  phone.hidden = !host || local || compact.matches;
+  if (phone.hidden) return;
+  const url = new URL(appRootURL.href);
+  url.username = url.password = '';
+  url.search = '?setup=xiaomi';
+  url.hash = '';
+  link.href = url.href;
+  if (phone.open) void drawXiaomiQR();
+}
+
+async function drawXiaomiQR() {
+  const phone = $('xiaomi-phone');
+  const canvas = $('xiaomi-qr');
+  const address = $('xiaomi-phone-link').href;
+  if (!phone.open || phone.hidden || canvas.dataset.address === address) return;
+  try {
+    const {default: generator} = await import(new URL('assets/qrcodegen.js',appRootURL).href);
+    const qr = generator.QrCode.encodeText(address,generator.QrCode.Ecc.MEDIUM);
+    const unit = 4;
+    canvas.width = canvas.height = (qr.size + 8) * unit;
+    const image = canvas.getContext('2d');
+    image.fillStyle = '#fff';
+    image.fillRect(0,0,canvas.width,canvas.height);
+    image.fillStyle = '#000';
+    for (let y = 0; y < qr.size; y++) {
+      for (let x = 0; x < qr.size; x++) {
+        if (qr.getModule(x,y)) image.fillRect((x + 4) * unit,(y + 4) * unit,unit,unit);
+      }
+    }
+    canvas.dataset.address = address;
+    canvas.hidden = false;
+  } catch { canvas.hidden = true; }
+}
+
+function restoreXiaomiAfterAuth() {
+  const url = new URL(location.href);
+  const setup = url.searchParams.getAll('setup');
+  const scan = setup.length === 1 && setup[0] === 'xiaomi';
+  const cameras = url.searchParams.getAll('camera');
+  const managedCamera = cameras.length === 1 && /^xiaomi-[a-f0-9]{24}$/.test(cameras[0]) ? cameras[0] : '';
+  let resume = false;
+  try {
+    const expiry = Number(sessionStorage.getItem(xiaomiResume));
+    sessionStorage.removeItem(xiaomiResume);
+    resume = expiry > Date.now();
+  } catch { /* Direct link remains usable. */ }
+  if (!scan && !resume && !managedCamera) return;
+  if (scan || managedCamera) {
+    url.searchParams.delete('setup');
+    if (managedCamera) url.searchParams.delete('camera');
+    history.replaceState(history.state,'',url.href);
+  }
+  if (managedCamera) {
+    if (xiaomiDialog.open) xiaomiDialog.close();
+    state.quad = false;
+    setView('live');
+    void loadCameras({selectId:managedCamera});
+    return;
+  }
+  if (xiaomiDialog.open) void checkXiaomiStatus({sync:true});
+  else openXiaomi();
+}
+
 function bind(id, event, handler) { $(id).addEventListener(event,handler); }
 
 for (const nav of document.querySelectorAll('[data-view]')) nav.addEventListener('click',() => setView(nav.dataset.view));
 for (const add of document.querySelectorAll('[data-add]')) add.addEventListener('click',openWizard);
+for (const connect of document.querySelectorAll('[data-xiaomi]')) connect.addEventListener('click',openXiaomi);
 for (const close of document.querySelectorAll('[data-close]')) close.addEventListener('click',() => close.closest('dialog').close());
 listenChange(compact,() => refreshFeeds());
+listenChange(compact,() => { if (xiaomiDialog.open) updateXiaomiPhoneLink(); });
 listenChange(palette,setTheme);
 bind('theme-toggle','click',() => {
   const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -953,6 +1261,20 @@ bind('theme-toggle','click',() => {
   setTheme();
 });
 bind('refresh-cameras','click',() => void loadCameras());
+bind('xiaomi-start','click',startXiaomi);
+bind('xiaomi-sync','click',syncXiaomi);
+bind('xiaomi-import','click',importXiaomi);
+bind('xiaomi-manual','click',() => { xiaomiDialog.close(); openWizard(); });
+bind('xiaomi-provider','click',() => {
+  try { sessionStorage.setItem(xiaomiResume,String(Date.now() + 30 * 60 * 1000)); } catch { /* Dialog can also be reopened manually. */ }
+});
+bind('xiaomi-dialog','close',() => { xiaomi.generation++; clearTimeout(xiaomi.poll); });
+bind('xiaomi-phone','toggle',drawXiaomiQR);
+window.addEventListener('pageshow',restoreXiaomiAfterAuth);
+document.addEventListener('visibilitychange',() => {
+  clearTimeout(xiaomi.poll);
+  if (!document.hidden && xiaomiDialog.open && (busyXiaomi() || xiaomi.phase === 'checking')) void checkXiaomiStatus();
+});
 bind('grid-mode','click',() => { state.quad = !state.quad; refreshFeeds(); });
 bind('reconnect','click',() => refreshFeeds(true));
 bind('record-toggle','click',() => pending($('record-toggle'),toggleRecording));
@@ -1018,6 +1340,7 @@ bind('edit-dialog','close',() => {
   editForm.reset();
   state.editId = '';
   state.editURL = '';
+  state.editManaged = false;
 });
 bind('edit-probe','click',() => pending($('edit-probe'),() => probeAddress(editForm.elements.hlsUrl,'edit-probe-state',() => {})));
 editForm.elements.hlsUrl.addEventListener('input',() => showProbe('edit-probe-state'));

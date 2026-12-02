@@ -228,6 +228,14 @@ func readPrivateDocument(path string) ([]byte, error) {
 }
 
 func writePrivateDocument(path string, value any, createOnly bool) error {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writePrivateBytes(path, append(data, '\n'), createOnly)
+}
+
+func writePrivateBytes(path string, data []byte, createOnly bool) error {
 	if info, err := os.Lstat(path); err == nil {
 		if createOnly {
 			return nil
@@ -238,11 +246,6 @@ func writePrivateDocument(path string, value any, createOnly bool) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
 	if len(data) > configLimit {
 		return errors.New("配置文件超过 64 KB")
 	}

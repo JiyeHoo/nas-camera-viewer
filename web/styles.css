@@ -116,10 +116,7 @@ small { color: var(--muted); }
 .empty-icon svg { width: 33px; height: 33px; }
 .empty-hero h2 { font-size: 22px; }
 .empty-hero > p { color: var(--secondary); max-width: 470px; margin: 8px auto 22px; }
-.step-preview { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; padding: 0; margin-block: 0 24px; list-style: none; counter-reset: steps; text-align: left; }
-.step-preview li { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--subtle); color: var(--secondary); font-size: 12px; }
-.step-preview strong { display: block; color: var(--text); font-size: 13px; margin-bottom: 2px; }
-.step-preview strong::before { counter-increment: steps; content: counter(steps) ". "; color: var(--brand-text); }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .live-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(245px,300px); gap: 18px; align-items: start; }
 .player-card { overflow: hidden; }
 .player-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 12px 16px; border-bottom: 1px solid var(--line); }
@@ -246,6 +243,29 @@ dialog::backdrop { background: rgb(15 23 42 / .55); backdrop-filter: blur(3px); 
 .wizard-steps li::before { counter-increment: progress; content: counter(progress) ". "; }
 .wizard-steps li[aria-current="step"] { background: var(--brand-soft); color: var(--brand-text); }
 .wizard-steps li.done { background: var(--green-bg); color: var(--green); }
+.xiaomi-body { gap: 14px; }
+.xiaomi-status { display: grid; gap: 4px; }
+.xiaomi-status p:empty { display: none; }
+.xiaomi-status progress { margin-top: 5px; background: var(--surface); }
+.xiaomi-phone { padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--subtle); }
+.xiaomi-qr-row { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.xiaomi-qr-row canvas { flex: none; width: 120px; height: 120px; image-rendering: pixelated; }
+.xiaomi-qr-row p { margin: 0 0 3px; }
+.xiaomi-qr-row a { color: var(--brand-text); font-size: 13px; }
+.xiaomi-cta { min-height: 44px; width: fit-content; }
+.xiaomi-auth, .xiaomi-devices { display: grid; gap: 8px; }
+.xiaomi-auth { padding-bottom: 13px; border-bottom: 1px solid var(--line); }
+.xiaomi-body h3 { font-size: 14px; }
+.xiaomi-auth > p { color: var(--secondary); }
+.xiaomi-list { display: grid; gap: 6px; padding: 0; list-style: none; }
+.xiaomi-device { display: grid; grid-template-columns: 22px minmax(0,1fr); align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--subtle); cursor: pointer; }
+.xiaomi-device:has(input:checked) { border-color: var(--brand); background: var(--active); }
+.xiaomi-device:has(input:disabled) { cursor: default; }
+.xiaomi-device input { margin: 0; width: 18px; height: 18px; accent-color: var(--brand); }
+.xiaomi-device h4 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.xiaomi-device small { display: block; }
+.xiaomi-device small[data-online="true"] { color: var(--green); }
+.xiaomi-foot .btn { min-height: 44px; }
 .step-body, .guide-list { display: grid; gap: 9px; }
 .guide-list { padding: 0; list-style: none; }
 .guide-list li { display: grid; grid-template-columns: 27px minmax(0,1fr); gap: 8px; align-items: start; padding: 8px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--subtle); }
@@ -281,8 +301,7 @@ dialog::backdrop { background: rgb(15 23 42 / .55); backdrop-filter: blur(3px); 
 }
 @media (max-width: 570px) {
   .empty-hero { margin-block: 10px; padding: 22px 14px; }
-  .step-preview, .rec-grid { grid-template-columns: minmax(0,1fr); }
-  .step-preview { gap: 6px; margin-bottom: 14px; }
+  .rec-grid { grid-template-columns: minmax(0,1fr); }
   .player-head, .player-toolbar, .side-panel { padding-inline: 10px; }
   .control-row { gap: 5px; }
   .player-toolbar .btn, .top-actions .btn { min-height: 41px; }
@@ -294,5 +313,9 @@ dialog::backdrop { background: rgb(15 23 42 / .55); backdrop-filter: blur(3px); 
   .page-head h2 { font-size: 18px; }
   .filter-card { padding-inline: 10px; }
   .modal-head, .modal-body, .modal-foot { padding-inline: 12px; }
+  .empty-actions .btn { flex: 1 1 150px; }
+  .xiaomi-cta { width: 100%; }
+  .xiaomi-foot { flex-wrap: wrap; }
 }
+@media (max-width: 400px) { .top-actions [data-xiaomi] svg { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }

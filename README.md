@@ -2,9 +2,17 @@
 
 在 NAS 应用控制台添加 EasyNVR 通道后，可以在电脑或手机看直播、抓拍、录制和回放。电脑支持单画面和四分屏。录像保存在 NAS 的机械硬盘上，按摄像头和日期整理，可以在应用里按日期回放，也可以从 NAS 文件管理拷走。
 
-应用 ID 为 `camera-viewer`。1.0.0 提供 Linux ARM64 和 x64 安装包，需要支持在线商店的 NAS App Relay v3.1 构建。 [应用商店条目](https://github.com/JiyeHoo/nas-app-store/tree/main/apps/camera-viewer) · [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
+应用 ID 为 `camera-viewer`。正式安装包支持 Linux ARM64 和 x64，需要支持在线商店的 NAS App Relay v3.1 构建。 [应用商店条目](https://github.com/JiyeHoo/nas-app-store/tree/main/apps/camera-viewer) · [控制台安装指南](https://github.com/JiyeHoo/nas-app-relay/blob/master/docs/app-store.md)
 
-## 添加摄像头
+## 直接接入小米摄像头
+
+1. 打开 NAS 应用，在「连接小米摄像头」点「安装并启动」。应用会自动下载并校验 EasyNVR 官方 Linux 安装包，在 NAS 上启动接入服务。以后 NAS 重启会恢复这项服务。
+2. 通过迅雷私有云的手机入口或已配置 HTTPS 的 NAS 入口，打开「授权米家账号」。用绑定摄像头的账号按提示登录，再选择摄像头。在电脑上可点「手机扫码继续」，扫码打开手机配置页。
+3. 应用验证视频分片后，点「查看直播」。如果摄像头有多路画面或暂时掉线，返回摄像头列表选择通道或重试。要录像时，先从「录像存储与设置」选择机械硬盘，再给对应摄像头开启自动录像。
+
+首次安装接入服务需要下载约 135～146 MB 并预留约 700 MB 系统盘空间。官方程序的多个服务运行在同一个私有网络命名空间，应用通过回环接口访问授权与媒体。所需 Linux 环境为 ARM64 或 x64、可用的 TUN 和非特权用户网络命名空间。网络隔离组件随应用自动安装到自己的目录。 [完整接入设计](docs/xiaomi-onboarding.md)
+
+## 添加已有的 HLS 通道
 
 1. 在 EasyNVR「基础配置 → 分发与录像」开启 HLS。在设备的通道页确认画面可以播放，再打开「直播分享」并复制 HLS 一行的地址。常用通道可选择「永久」有效，分享地址请保存在 NAS 的应用配置内。 [EasyNVR 使用指南](https://www.easynvr.com/doc/easynvr_use.html)
 2. 在 NAS 控制台的「应用商店」刷新并安装「EasyNVR 摄像头与录像」。打开应用，点「添加摄像头」，输入名称、粘贴刚复制的地址并测试。应用会检查 NAS 能否取得播放列表和首个视频片段。
