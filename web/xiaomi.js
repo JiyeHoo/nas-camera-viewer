@@ -19,7 +19,10 @@ async function callSetup(suffix, input) {
   let result;
   try { result = await response.json(); }
   catch { throw new Error('授权服务暂时不可用，请返回应用后重试。'); }
-  if (!response.ok) throw new Error(result.message || '操作未完成，请稍后重试。');
+  if (!response.ok) {
+    const code = /^xiaomi_[a-z_]{4,40}$/.test(result.code || '') ? '（' + result.code + '）' : '';
+    throw new Error((result.message || '操作未完成，请稍后重试。') + code);
+  }
   return result;
 }
 
@@ -86,12 +89,12 @@ async function loadDevices({showEmpty = false} = {}) {
         return;
       }
       action.disabled = true;
-      status.textContent = '正在读取“' + item.name + '”的画面…';
+      status.textContent = '正在读取“' + item.name + '”的画面，首次连接最多需要约两分钟。';
       try {
         const result = await callSetup('/devices', { ids: [item.id] });
         if (!result.cameraId) throw new Error('尚未确认画面，请重试。');
         showLive(result.cameraId);
-        status.textContent = '“' + item.name + '”已添加。';
+        status.textContent = result.compatibility ? '“' + item.name + '”已添加，兼容模式下仅有画面。' : '“' + item.name + '”已添加。';
         await loadDevices({showEmpty:true});
       } catch (error) { status.textContent = error.message; }
       finally { action.disabled = false; }
@@ -104,7 +107,7 @@ async function loadDevices({showEmpty = false} = {}) {
 
 async function init() {
   if (!window.isSecureContext) {
-    status.textContent = '请用迅雷 App 的手机入口打开此应用，或通过已配置 HTTPS 的 NAS 地址授权。';
+    status.textContent = '电脑可通过 NAS 的 HTTPS 地址打开授权页。手机也可使用迅雷私有云入口。';
     return;
   }
   const setup = await callSetup('');

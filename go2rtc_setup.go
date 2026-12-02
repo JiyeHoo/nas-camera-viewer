@@ -11,6 +11,7 @@ import (
 
 type go2rtcSetupClient struct {
 	mu         sync.Mutex
+	importMu   sync.Mutex
 	base       string
 	regionFile string
 	client     *go2RTCXiaomi
@@ -40,7 +41,7 @@ func (v *viewer) go2rtcXiaomiClient() (*go2RTCXiaomi, string) {
 
 func (v *viewer) go2rtcAuthorize(w http.ResponseWriter, r *http.Request) {
 	if !secureXiaomiOrigin(r.Header.Get("Origin")) {
-		replyError(w, http.StatusForbidden, "请从迅雷私有云手机入口或 NAS 的 HTTPS 入口授权。")
+		replyError(w, http.StatusForbidden, "电脑请通过 NAS 的 HTTPS 入口授权。手机也可使用迅雷私有云入口。")
 		return
 	}
 	owner := r.Header.Get("X-Xiaomi-Setup")
@@ -128,52 +129,70 @@ func (v *viewer) go2rtcImport(w http.ResponseWriter, r *http.Request) {
 		replyError(w, http.StatusConflict, "请先启动小米摄像头接入服务。")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 29*time.Second)
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(105 * time.Second))
+	ctx, cancel := context.WithTimeout(r.Context(), 100*time.Second)
 	defer cancel()
-	authorized, err := client.list(ctx)
+	if !v.go2rtcSetup.importMu.TryLock() {
+		replyError(w, http.StatusConflict, "应用正在测流，请等待当前操作完成。")
+		return
+	}
+	defer v.go2rtcSetup.importMu.Unlock()
+	authorized, err := client.discovered(ctx)
 	if err != nil {
 		replyError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	names := make(map[string]string, len(authorized))
+	devices := make(map[string]go2RTCXiaomiDevice, len(authorized))
 	for _, camera := range authorized {
-		names[camera.ID] = camera.Name
+		devices[camera.ID] = camera
 	}
 	for _, id := range input.IDs {
-		if _, ok := names[id]; !ok {
+		if _, ok := devices[id]; !ok {
 			replyError(w, http.StatusConflict, "摄像头列表有变化，请刷新后重新选择。")
 			return
 		}
 	}
-	result := make(chan camera, len(input.IDs))
-	for _, id := range input.IDs {
-		go func(id, name string) {
-			item := camera{}
-			defer func() { result <- item }()
-			if err := client.attach(ctx, id, id); err != nil {
-				return
-			}
-			source := base + "/api/stream.m3u8?src=" + url.QueryEscape(id) + "&mp4=all"
-			if v.probeGo2RTCHLS(ctx, source, id) == nil {
-				item = camera{ID: id, Name: name, HLSURL: source}
-			}
-		}(id, names[id])
-	}
-	ready := make(map[string]camera, len(input.IDs))
-	for range input.IDs {
-		if item := <-result; item.ID != "" {
-			ready[item.ID] = item
-		}
-	}
-	if len(ready) == 0 {
-		replyError(w, http.StatusConflict, "NAS 暂未收到画面。请确认摄像头在米家里在线，并且 NAS 与摄像头可以在同一局域网通信。")
+	configured, err := v.app.config.Cameras()
+	if err != nil {
+		cameraError(w, err)
 		return
 	}
-	queue := make([]camera, 0, len(ready))
+	existing := make(map[string]camera, len(configured))
+	for _, item := range configured {
+		existing[item.ID] = item
+	}
+	results := make(chan go2rtcImportResult, len(input.IDs))
 	for _, id := range input.IDs {
-		if camera, ok := ready[id]; ok {
-			queue = append(queue, camera)
+		if item, ok := existing[id]; ok {
+			results <- go2rtcImportResult{deviceID: id, camera: item}
+			continue
 		}
+		go func(device go2RTCXiaomiDevice) {
+			results <- v.tryImportGo2RTC(ctx, client, base, device)
+		}(devices[id])
+	}
+	ready := make(map[string]go2rtcImportResult, len(input.IDs))
+	for range input.IDs {
+		result := <-results
+		ready[result.deviceID] = result
+	}
+	queue := make([]camera, 0, len(input.IDs))
+	issues := []go2rtcImportIssue{}
+	compatibility := false
+	for _, id := range input.IDs {
+		result := ready[id]
+		if result.issue != nil {
+			issues = append(issues, *result.issue)
+		} else {
+			queue = append(queue, result.camera)
+			compatibility = compatibility || result.compatibility
+		}
+	}
+	if len(queue) == 0 {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"ok": false, "code": issues[0].Code, "message": issues[0].Message,
+		})
+		return
 	}
 	added, err := v.saveManagedCameras(queue)
 	if errors.Is(err, errManagedCameraLimit) {
@@ -185,6 +204,49 @@ func (v *viewer) go2rtcImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"added": added, "failed": len(input.IDs) - len(queue), "cameraId": queue[0].ID,
+		"added": added, "failed": len(issues), "cameraId": queue[0].ID, "compatibility": compatibility, "issues": issues,
 	})
+}
+
+type go2rtcImportResult struct {
+	deviceID      string
+	camera        camera
+	compatibility bool
+	issue         *go2rtcImportIssue
+}
+
+func (v *viewer) tryImportGo2RTC(ctx context.Context, client *go2RTCXiaomi, base string, device go2RTCXiaomiDevice) go2rtcImportResult {
+	result := go2rtcImportResult{deviceID: device.ID}
+	isPTZ3 := device.Model == "chuangmi.camera.069a01"
+	profile := go2RTCXiaomiDefault
+	if isPTZ3 {
+		profile = go2RTCXiaomiPTZ3TCP
+	}
+	if err := client.attachWithProfile(ctx, device.ID, device.ID, profile); err != nil {
+		result.issue = &xiaomiRegisterFailure
+		return result
+	}
+	source := base + "/api/stream.m3u8?src=" + url.QueryEscape(device.ID) + "&mp4=all"
+	tryMedia := func() error {
+		attempt, cancel := context.WithTimeout(ctx, 39*time.Second)
+		defer cancel()
+		return v.probeGo2RTCHLS(attempt, source, device.ID)
+	}
+	if tryMedia() == nil {
+		result.camera = camera{ID: device.ID, Name: device.Name, HLSURL: source}
+		return result
+	}
+	issue := client.diagnoseStream(ctx, device.ID)
+	if isPTZ3 && ctx.Err() == nil &&
+		(issue == xiaomiProfileFailure || issue == xiaomiMediaFailure) {
+		if client.attachWithProfile(ctx, device.ID, device.ID, go2RTCXiaomiPTZ3AutoQuality) == nil {
+			if tryMedia() == nil {
+				result.camera = camera{ID: device.ID, Name: device.Name, HLSURL: source}
+				result.compatibility = true
+				return result
+			}
+		}
+	}
+	result.issue = &issue
+	return result
 }

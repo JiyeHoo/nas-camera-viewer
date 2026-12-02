@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -74,6 +75,22 @@ type go2RTCXiaomiDevice struct {
 	Model string `json:"model"`
 }
 
+type go2RTCXiaomiProfile uint8
+
+const (
+	go2RTCXiaomiDefault go2RTCXiaomiProfile = iota
+	go2RTCXiaomiPTZ3TCP
+	go2RTCXiaomiPTZ3VideoOnly
+	go2RTCXiaomiPTZ3AutoQuality
+)
+
+const go2RTCXiaomiPTZ3Model = "chuangmi.camera.069a01"
+
+type go2RTCAuthorizedSource struct {
+	model string
+	url   string
+}
+
 type go2RTCChallenge struct {
 	id      string
 	owner   string
@@ -93,7 +110,8 @@ type go2RTCXiaomi struct {
 	mu           sync.Mutex
 	challenge    go2RTCChallenge
 	region       string
-	sources      map[string]string
+	sources      map[string]go2RTCAuthorizedSource
+	devices      []go2RTCXiaomiDevice
 	sourcesUntil time.Time
 }
 
@@ -170,6 +188,7 @@ func (c *go2RTCXiaomi) authorize(ctx context.Context, owner string, input go2RTC
 		c.challenge = go2RTCChallenge{}
 		c.region = region
 		c.sources = nil
+		c.devices = nil
 		if c.regionFile != "" {
 			if err := writePrivateDocument(c.regionFile, region, false); err != nil {
 				return go2RTCAuthResult{}, errors.New("小米账号已验证，但 NAS 暂时无法保存米家地区")
@@ -263,7 +282,22 @@ func maskedGo2RTCHint(raw string) string {
 func (c *go2RTCXiaomi) list(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.refreshDevices(ctx)
+}
+
+func (c *go2RTCXiaomi) discovered(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sources != nil && time.Now().Before(c.sourcesUntil) {
+		return slices.Clone(c.devices), nil
+	}
+	return c.refreshDevices(ctx)
+}
+
+// Caller holds mu so the device metadata and private sources are one snapshot.
+func (c *go2RTCXiaomi) refreshDevices(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
 	c.sources = nil
+	c.devices = nil
 	listCtx, cancel := context.WithTimeout(ctx, 24*time.Second)
 	defer cancel()
 	status, raw, err := c.request(listCtx, http.MethodGet, "/api/xiaomi", nil, nil)
@@ -274,7 +308,7 @@ func (c *go2RTCXiaomi) list(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
 	if json.Unmarshal(raw, &accounts) != nil || len(accounts) > 12 {
 		return nil, errGo2RTCDevices
 	}
-	sources := make(map[string]string)
+	sources := make(map[string]go2RTCAuthorizedSource)
 	items := []go2RTCXiaomiDevice{}
 	for _, account := range accounts {
 		if !go2RTCMiAccount.MatchString(account) {
@@ -299,11 +333,11 @@ func (c *go2RTCXiaomi) list(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
 		}
 		for _, candidate := range body.Sources {
 			item, source, ok := go2RTCMiHomeDevice(account, c.region, candidate.Name, candidate.URL)
-			if !ok || sources[item.ID] != "" {
+			if _, seen := sources[item.ID]; !ok || seen {
 				continue
 			}
 			items = append(items, item)
-			sources[item.ID] = source
+			sources[item.ID] = go2RTCAuthorizedSource{model: item.Model, url: source}
 		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
@@ -312,7 +346,8 @@ func (c *go2RTCXiaomi) list(ctx context.Context) ([]go2RTCXiaomiDevice, error) {
 		}
 		return items[i].Name < items[j].Name
 	})
-	c.sources, c.sourcesUntil = sources, time.Now().Add(go2RTCXiaomiDeviceTTL)
+	c.sources, c.devices = sources, slices.Clone(items)
+	c.sourcesUntil = time.Now().Add(go2RTCXiaomiDeviceTTL)
 	return items, nil
 }
 
@@ -353,23 +388,54 @@ func go2RTCMiHomeDevice(account, region, name, raw string) (go2RTCXiaomiDevice, 
 }
 
 func (c *go2RTCXiaomi) attach(ctx context.Context, deviceID, streamName string) error {
+	return c.attachWithProfile(ctx, deviceID, streamName, go2RTCXiaomiDefault)
+}
+
+func (c *go2RTCXiaomi) attachWithProfile(ctx context.Context, deviceID, streamName string, profile go2RTCXiaomiProfile) error {
 	if !go2RTCCameraID.MatchString(deviceID) || streamName != deviceID {
 		return errGo2RTCDevice
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	source := c.sources[deviceID]
-	if source == "" || time.Now().After(c.sourcesUntil) {
+	source, found := c.sources[deviceID]
+	if !found || !time.Now().Before(c.sourcesUntil) {
 		return errGo2RTCDevice
+	}
+	address, err := source.address(profile)
+	if err != nil {
+		return err
 	}
 	attachCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	query := url.Values{"name": {streamName}, "src": {source}}
+	query := url.Values{"name": {streamName}, "src": {address}}
 	status, _, err := c.request(attachCtx, http.MethodPut, "/api/streams", query, nil)
 	if err != nil || status != http.StatusOK {
 		return errGo2RTCProvision
 	}
 	return nil
+}
+
+func (s go2RTCAuthorizedSource) address(profile go2RTCXiaomiProfile) (string, error) {
+	if profile == go2RTCXiaomiDefault {
+		return s.url, nil
+	}
+	if s.model != go2RTCXiaomiPTZ3Model || profile > go2RTCXiaomiPTZ3AutoQuality {
+		return "", errGo2RTCDevice
+	}
+	upstream, err := url.Parse(s.url)
+	if err != nil {
+		return "", errGo2RTCDevice
+	}
+	query := upstream.Query()
+	query.Set("transport", "tcp")
+	if profile >= go2RTCXiaomiPTZ3VideoOnly {
+		query.Set("audio", "0")
+	}
+	if profile == go2RTCXiaomiPTZ3AutoQuality {
+		query.Set("subtype", "0")
+	}
+	upstream.RawQuery = query.Encode()
+	return upstream.String(), nil
 }
 
 func (c *go2RTCXiaomi) request(ctx context.Context, method, path string, query, form url.Values) (int, []byte, error) {

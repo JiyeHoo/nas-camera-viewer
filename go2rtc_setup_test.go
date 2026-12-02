@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,6 +18,7 @@ func TestGo2RTCOnboardingFromPhone(t *testing.T) {
 	const secret = "test-loopback-password"
 	var loginRequests atomic.Int32
 	var addedStream atomic.Bool
+	var profileFallback atomic.Bool
 	var compatibleMaster atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, password, ok := r.BasicAuth()
@@ -52,24 +54,40 @@ func TestGo2RTCOnboardingFromPhone(t *testing.T) {
 				io.WriteString(w, `{"sources":[{"name":"客厅云台","url":"`+source+`"}]}`)
 			}
 		case "/api/streams":
-			if r.Method != http.MethodPut || !isGo2RTCCamera(r.URL.Query().Get("name")) ||
-				r.URL.Query().Get("src") != source {
+			if r.Method == http.MethodGet {
+				if r.URL.Query().Get("video") != "h264,h265" {
+					t.Error("diagnostic must request real video tracks")
+				}
+				http.Error(w, "dial "+source+": xiaomi: probe: no audio", http.StatusInternalServerError)
+				return
+			}
+			registered, err := url.Parse(r.URL.Query().Get("src"))
+			if r.Method != http.MethodPut || !isGo2RTCCamera(r.URL.Query().Get("name")) || err != nil ||
+				registered.Hostname() != "192.168.1.8" || registered.Query().Get("transport") != "tcp" {
 				t.Error("device attachment did not use its authorized upstream source")
+				return
 			}
 			addedStream.Store(true)
+			if registered.Query().Get("audio") == "0" && registered.Query().Get("subtype") == "0" {
+				profileFallback.Store(true)
+			}
 		case go2rtcMasterPath:
 			if !addedStream.Load() {
 				t.Error("probe ran before registering the camera")
 			}
+			if !profileFallback.Load() {
+				return
+			}
 			if r.URL.Query().Get("mp4") == "" {
 				compatibleMaster.Store(true)
 			}
-			io.WriteString(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000\nhls/playlist.m3u8?id=abc123xy\n")
+			io.WriteString(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=100000,CODECS=\"hvc1.1.6.L93.B0\"\nhls/playlist.m3u8?id=abc123xy\n")
 		case go2rtcMediaPath:
-			io.WriteString(w, "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts?id=abc123xy&n=0\n")
-		case go2rtcTSPath:
-			w.Header().Set("Content-Type", "video/mp2t")
-			w.Write(append([]byte{0x47}, make([]byte, 187)...))
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI=\"init.mp4?id=abc123xy\"\n#EXTINF:2,\nsegment.m4s?id=abc123xy&n=0\n")
+		case go2rtcMP4Path:
+			w.Write([]byte{0, 0, 0, 9, 'm', 'o', 'o', 'f', 0})
+		case go2rtcInitPath:
+			w.Write([]byte{0, 0, 0, 8, 'f', 't', 'y', 'p'})
 		default:
 			http.NotFound(w, r)
 		}
@@ -121,7 +139,8 @@ func TestGo2RTCOnboardingFromPhone(t *testing.T) {
 	raw := `{"ids":["` + id + `"]}`
 	response = call("POST", route+"/devices", origin, raw)
 	if response.Code != 200 || !strings.Contains(response.Body.String(), `"added":1`) ||
-		!strings.Contains(response.Body.String(), `"cameraId":"`+id+`"`) {
+		!strings.Contains(response.Body.String(), `"cameraId":"`+id+`"`) ||
+		!strings.Contains(response.Body.String(), `"compatibility":true`) {
 		t.Fatalf("camera attach failed: %d %s", response.Code, response.Body)
 	}
 	response = call("POST", route+"/devices", origin, raw)
@@ -143,5 +162,27 @@ func TestGo2RTCOnboardingFromPhone(t *testing.T) {
 	routes.ServeHTTP(variant, httptest.NewRequest("GET", origin+lines[len(lines)-1], nil))
 	if variant.Code != 200 || !strings.Contains(variant.Body.String(), "#EXTINF") {
 		t.Fatalf("compatible live playlist lost its signed media link: %d", variant.Code)
+	}
+}
+
+func TestXiaomiAuthorizationIsAvailableOnDesktopHTTPS(t *testing.T) {
+	v, routes, _ := stableAPI(t)
+	for _, trial := range []struct {
+		origin string
+		status int
+	}{
+		{"https://nas.home:8443", http.StatusConflict}, // Origin passed; no running service in this fixture.
+		{"http://127.0.0.1:5050", http.StatusConflict},
+		{"http://nas.home:8080", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest("POST", trial.origin+v.mount+"/api/setup/xiaomi/authorize", strings.NewReader(`{}`))
+		req.Header.Set("Origin", trial.origin)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Xiaomi-Setup", "aaaaaaaabbbbbbbbccccccccddddddddeeeeeeeeffffffff")
+		out := httptest.NewRecorder()
+		routes.ServeHTTP(out, req)
+		if out.Code != trial.status {
+			t.Fatalf("authorization from %v returned %d, expected %d", trial.origin, out.Code, trial.status)
+		}
 	}
 }

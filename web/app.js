@@ -84,7 +84,9 @@ async function api(path, {method = 'GET', json, blob, timeout = 30000} = {}) {
     const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : {};
     if (!response.ok) {
       if (response.status === 401) throw new Error('登录已过期，请重新打开应用。');
-      throw new Error(typeof data.message === 'string' ? data.message : `NAS 请求失败（${response.status}），请重试。`);
+      const error = new Error(typeof data.message === 'string' ? data.message : `NAS 请求失败（${response.status}），请重试。`);
+      if (typeof data.code === 'string') error.code = data.code;
+      throw error;
     }
     return data;
   } catch (error) {
@@ -157,7 +159,7 @@ function setView(name) {
   if (name === 'storage') void loadStorage();
 }
 
-function streamPlayback(video, source, {mode = 'hls', live = false, stateChange}) {
+function streamPlayback(video, source, {mode = 'hls', live = false, slowStart = false, stateChange}) {
   let driver;
   let disposed = false;
   let timer;
@@ -181,7 +183,7 @@ function streamPlayback(video, source, {mode = 'hls', live = false, stateChange}
   };
   const arm = () => {
     clear();
-    timer = setTimeout(() => failure(), 27000);
+    timer = setTimeout(() => failure(), slowStart && !video.classList.contains('is-ready') ? 44000 : 27000);
   };
   const handlers = {
     loadeddata() { video.classList.add('is-ready'); },
@@ -199,7 +201,11 @@ function streamPlayback(video, source, {mode = 'hls', live = false, stateChange}
     attempt();
   } else if (window.Hls?.isSupported()) {
     const Hls = window.Hls;
-    driver = new Hls({enableWorker:false});
+    const settings = {enableWorker:false};
+    if (slowStart && Hls.DefaultConfig.manifestLoadPolicy?.default) {
+      settings.manifestLoadPolicy = {default: {...Hls.DefaultConfig.manifestLoadPolicy.default, maxTimeToFirstByteMs:39000, maxLoadTimeMs:42000}};
+    }
+    driver = new Hls(settings);
     driver.on(Hls.Events.ERROR, (_event, data) => {
       if (data.fatal) failure();
     });
@@ -358,7 +364,7 @@ function cameraFeed(camera, quad) {
   const directXiaomi = /^go2rtc-[a-f0-9]{24}$/.test(camera.id);
   const mountPlayer = compatibility => {
     const playlist = compatibility ? 'video-only.m3u8' : 'index.m3u8';
-    feed.player = streamPlayback(video,`./streams/${encodeURIComponent(camera.id)}/${playlist}`, {live:true, stateChange(status, reason) {
+    feed.player = streamPlayback(video,`./streams/${encodeURIComponent(camera.id)}/${playlist}`, {live:true, slowStart:directXiaomi, stateChange(status, reason) {
       if (status === 'error' && directXiaomi && !compatibility) {
         queueMicrotask(() => {
           if (feeds.get(camera.id) !== feed) return;
@@ -997,10 +1003,11 @@ function paintXiaomiStep() {
 function paintXiaomiSelection() {
   const count = xiaomi.selected.size;
   const action = $('xiaomi-import');
-  const working = action.hasAttribute('aria-busy') || $('xiaomi-sync').hasAttribute('aria-busy');
+  const testing = action.hasAttribute('aria-busy');
+  const working = testing || $('xiaomi-sync').hasAttribute('aria-busy');
   action.hidden = xiaomi.phase !== 'ready' || !xiaomi.items.some(item => !item.added);
   action.disabled = !count || working;
-  action.textContent = count ? `添加所选（${count}）` : '添加所选';
+  action.textContent = testing ? '正在测流，最多约两分钟' : count ? `添加所选（${count}）` : '添加所选';
   for (const choice of $('xiaomi-list').querySelectorAll('input')) {
     choice.disabled = working || choice.dataset.added === 'true' || (!choice.checked && count >= maxXiaomiSelection);
   }
@@ -1024,9 +1031,9 @@ function paintXiaomiStatus(data) {
   link.hidden = !setup || !window.isSecureContext;
   $('xiaomi-auth').hidden = !isReady;
   $('xiaomi-auth-help').textContent = !window.isSecureContext
-    ? '请在手机的迅雷私有云入口打开本应用，或使用已配置 HTTPS 的 NAS 地址授权。授权后可以在当前页面更新设备列表。'
+    ? '电脑可以授权，请用 NAS 的 HTTPS 地址打开本应用。手机也可通过迅雷私有云入口授权。当前 HTTP 页面可更新已授权的设备列表。'
     : setup
-      ? '在授权页登录绑定设备的米家账号，选择要接入的摄像头，再按提示查看直播或返回本应用。'
+      ? '可以在当前电脑或手机上登录绑定设备的米家账号，再选择摄像头。'
       : '暂未取得授权入口。如已完成授权，可更新设备列表。';
   $('xiaomi-devices').hidden = !isReady;
   paintXiaomiStep();
@@ -1163,7 +1170,7 @@ function importXiaomi() {
     paintXiaomiSelection();
     message('xiaomi-error');
     try {
-      const result = await api(`${xiaomiPath}/devices`,{method:'POST',json:{ids},timeout:40000});
+      const result = await api(`${xiaomiPath}/devices`,{method:'POST',json:{ids},timeout:110000});
       if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
       if (!Number.isInteger(result.added) || result.added < 0) throw new Error('无法确认添加结果，请更新设备列表后重试。');
       if (result.failed > 0) {
@@ -1181,9 +1188,12 @@ function importXiaomi() {
       state.quad = false;
       setView('live');
       await loadCameras({newCamera:before});
-      toast(`已添加 ${result.added} 路小米摄像头。`);
+      toast(result.compatibility ? '摄像头已添加。兼容模式下仅有画面。' : `已添加 ${result.added} 路小米摄像头。`);
     } catch (error) {
-      if (generation === xiaomi.generation && xiaomiDialog.open) message('xiaomi-error',error.message);
+      if (generation === xiaomi.generation && xiaomiDialog.open) {
+        const code = /^xiaomi_[a-z_]{4,40}$/.test(error.code || '') ? `（${error.code}）` : '';
+        message('xiaomi-error',error.message + code);
+      }
     }
   })?.then(paintXiaomiSelection);
 }

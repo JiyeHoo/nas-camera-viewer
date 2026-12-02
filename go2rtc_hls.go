@@ -1,15 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,6 +32,10 @@ const (
 var (
 	go2rtcHLSSessionID = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
 	errGo2RTCLiveRange = errors.New("go2rtc fragment outside the live session")
+	errGo2RTCNoMaster  = errors.New("接入服务暂未建立摄像头视频会话")
+	errGo2RTCNoVideo   = errors.New("摄像头还未提供可播放的视频轨道")
+	errGo2RTCNoInit    = errors.New("已收到摄像头数据，但视频初始化片段不可用")
+	errGo2RTCExpired   = errors.New("摄像头视频会话已失效")
 )
 
 func isGo2RTCHLSBase(base *url.URL) bool {
@@ -68,7 +75,200 @@ func (v *viewer) probeGo2RTCHLS(ctx context.Context, raw, id string) error {
 	if err != nil || !isGo2RTCHLSBase(base) || base.Query().Get("src") != id {
 		return errProbeAddress
 	}
-	return v.probeHLS(ctx, raw)
+
+	// The go2rtc master request can spend 15s probing Xiaomi's media alone,
+	// after fetching authorization and negotiating its CS2 connection.
+	transport := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 35 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+	probe := go2rtcHLSProbe{viewer: v, base: base, client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	for range 2 {
+		err = probe.session(ctx)
+		if ctx.Err() != nil || !errors.Is(err, errGo2RTCExpired) {
+			return err
+		}
+	}
+	return err
+}
+
+type go2rtcHLSProbe struct {
+	viewer *viewer
+	base   *url.URL
+	client *http.Client
+}
+
+func (p go2rtcHLSProbe) session(ctx context.Context) error {
+	master, err := p.playlist(ctx, p.base, 35*time.Second)
+	if err != nil {
+		return err
+	}
+	if len(master.variants) != 1 {
+		return errGo2RTCNoMaster
+	}
+	media, err := p.base.Parse(master.variants[0].uri)
+	if err != nil {
+		return errProbeOrigin
+	}
+	sessionID, _, allowed := go2rtcHLSAsset(p.base, media)
+	if !allowed || media.Path != go2rtcMediaPath {
+		return errProbeOrigin
+	}
+
+	wait, stop := context.WithTimeout(ctx, 14*time.Second)
+	defer stop()
+	receivedFragment := false
+	for range 5 {
+		list, err := p.playlist(wait, media, 4*time.Second)
+		if err != nil {
+			return err
+		}
+		if len(list.segments) == 0 {
+			if !waitForGo2RTCProbe(wait) {
+				break
+			}
+			continue
+		}
+		first := list.segments[0]
+		segment, err := media.Parse(first.uri)
+		if err != nil {
+			return errProbeOrigin
+		}
+		assetSession, _, allowed := go2rtcHLSAsset(p.base, segment)
+		if !allowed || assetSession != sessionID || segment.Path != go2rtcMP4Path {
+			return errProbeOrigin
+		}
+		init, err := media.Parse(first.init.uri)
+		if err != nil {
+			return errProbeOrigin
+		}
+		initSession, _, allowed := go2rtcHLSAsset(p.base, init)
+		if !allowed || initSession != sessionID || init.Path != go2rtcInitPath {
+			return errProbeOrigin
+		}
+
+		// Only a segment GET renews the five-second vendor session. A 404
+		// here can mean the segment is still pending. Recheck the same media
+		// playlist before deciding whether to start a fresh session.
+		err = p.fragment(wait, segment, "mp4")
+		if err == nil {
+			receivedFragment = true
+			err = p.fragment(wait, init, "init")
+			if err == nil {
+				return nil
+			}
+		}
+		if !errors.Is(err, errProbeMedia) {
+			return err
+		}
+		if !waitForGo2RTCProbe(wait) {
+			break
+		}
+	}
+	if receivedFragment {
+		return errGo2RTCNoInit
+	}
+	return errProbeMedia
+}
+
+func waitForGo2RTCProbe(ctx context.Context) bool {
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (p go2rtcHLSProbe) playlist(parent context.Context, target *url.URL, timeout time.Duration) (recorderPlaylist, error) {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	response, err := p.get(ctx, target)
+	if err != nil {
+		return recorderPlaylist{}, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound && target.Path == go2rtcMediaPath {
+		return recorderPlaylist{}, errGo2RTCExpired
+	}
+	if response.StatusCode != http.StatusOK {
+		return recorderPlaylist{}, errGo2RTCNoMaster
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, playlistLimit+1))
+	if err != nil || len(body) > playlistLimit {
+		return recorderPlaylist{}, errProbeFormat
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		// V1.10.0 sends a blank HTTP 200 when AddConsumer fails.
+		return recorderPlaylist{}, errGo2RTCNoMaster
+	}
+	list, err := parseRecorderPlaylist(body)
+	if err != nil {
+		return recorderPlaylist{}, errProbeFormat
+	}
+	if target.Path == go2rtcMasterPath && len(list.variants) == 1 && !go2rtcMasterHasVideo(body) {
+		return recorderPlaylist{}, errGo2RTCNoVideo
+	}
+	return list, nil
+}
+
+func go2rtcMasterHasVideo(body []byte) bool {
+	for _, line := range strings.Split(string(body), "\n") {
+		settings, found := strings.CutPrefix(strings.TrimSpace(line), "#EXT-X-STREAM-INF:")
+		if !found {
+			continue
+		}
+		for _, codec := range strings.Split(parseRecorderAttributes(settings)["CODECS"], ",") {
+			family, _, _ := strings.Cut(strings.TrimSpace(codec), ".")
+			switch family {
+			case "avc1", "avc3", "hvc1", "hev1":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p go2rtcHLSProbe) fragment(parent context.Context, target *url.URL, format string) error {
+	ctx, cancel := context.WithTimeout(parent, 4*time.Second)
+	defer cancel()
+	response, err := p.get(ctx, target)
+	if err != nil {
+		if errors.Is(err, errProbeNetwork) && ctx.Err() != nil {
+			return errProbeMedia
+		}
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || !validRecordingMedia(bufio.NewReader(response.Body), format) {
+		return errProbeMedia
+	}
+	return nil
+}
+
+func (p go2rtcHLSProbe) get(ctx context.Context, target *url.URL) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return nil, errProbeOrigin
+	}
+	if p.viewer.go2rtc != nil && !p.viewer.go2rtc.authorize(request) {
+		return nil, errProbeAuth
+	}
+	response, err := p.client.Do(request)
+	if err != nil {
+		return nil, errProbeNetwork
+	}
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		response.Body.Close()
+		return nil, errProbeAuth
+	}
+	return response, nil
 }
 
 type go2rtcLiveCache struct {

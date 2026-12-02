@@ -30,15 +30,16 @@ var assets embed.FS
 var mountPattern = regexp.MustCompile(`^(?:/[A-Za-z0-9_-]+)*$`)
 
 type viewer struct {
-	configPath  string
-	mount       string
-	sealer      cipher.AEAD
-	client      *http.Client
-	app         *application
-	managed     *managedEasyNVR
-	go2rtc      *managedGo2RTC
-	go2rtcLive  go2rtcLiveCache
-	go2rtcSetup go2rtcSetupClient
+	configPath         string
+	mount              string
+	sealer             cipher.AEAD
+	client             *http.Client
+	go2rtcMasterClient *http.Client
+	app                *application
+	managed            *managedEasyNVR
+	go2rtc             *managedGo2RTC
+	go2rtcLive         go2rtcLiveCache
+	go2rtcSetup        go2rtcSetupClient
 }
 
 func main() {
@@ -141,6 +142,9 @@ func (v *viewer) serve(server *http.Server) error {
 		v.go2rtc.wait(deadline)
 	}
 	v.client.CloseIdleConnections()
+	if v.go2rtcMasterClient != nil {
+		v.go2rtcMasterClient.CloseIdleConnections()
+	}
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
@@ -175,7 +179,12 @@ func newViewer(configPath, mount string) (*viewer, error) {
 			return http.ErrUseLastResponse
 		},
 	}
-	return &viewer{configPath: configPath, mount: mount, sealer: sealer, client: client}, nil
+	go2rtcTransport := transport.Clone()
+	go2rtcTransport.ResponseHeaderTimeout = 35 * time.Second
+	go2rtcMasterClient := &http.Client{
+		Transport: go2rtcTransport, Timeout: 40 * time.Second, CheckRedirect: client.CheckRedirect,
+	}
+	return &viewer{configPath: configPath, mount: mount, sealer: sealer, client: client, go2rtcMasterClient: go2rtcMasterClient}, nil
 }
 
 func parseHLSURL(raw string) (*url.URL, error) {

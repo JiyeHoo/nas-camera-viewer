@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const syntheticGo2RTCCamera = "go2rtc-aaaaaaaaaaaaaaaaaaaaaaaa"
@@ -172,5 +176,133 @@ func TestGo2RTCRecordingReusesSessionAndResetsTimeline(t *testing.T) {
 	joined := strings.Join(sizes, ",")
 	if joined != "26,44" && joined != "44,26" {
 		t.Fatalf("expected two independently initialized recordings, got file sizes %v", sizes)
+	}
+}
+
+func TestGo2RTCProbePollsPendingFragmentsOnTheSameSession(t *testing.T) {
+	var masters, playlists, fragments, inits atomic.Int32
+	const sessionID = "gnr12345"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case go2rtcMasterPath:
+			masters.Add(1)
+			// Exercise a cold master taking longer than the regular viewer's
+			// test timeout, without adding a real 12-second delay.
+			time.Sleep(40 * time.Millisecond)
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS=\"hvc1,opus\"\nhls/playlist.m3u8?id="+sessionID)
+		case go2rtcMediaPath:
+			if r.URL.Query().Get("id") != sessionID {
+				t.Error("media request changed session identifier")
+			}
+			playlists.Add(1)
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4?id="+sessionID+
+				"\"\n#EXTINF:0.5,\nsegment.m4s?id="+sessionID+"&n=0")
+		case go2rtcMP4Path:
+			if fragments.Add(1) <= 2 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte{0, 0, 0, 8, 'm', 'o', 'o', 'f'})
+		case go2rtcInitPath:
+			if fragments.Load() < 3 {
+				t.Error("probe let init delay renewing the five-second session")
+			}
+			if inits.Add(1) == 1 {
+				http.NotFound(w, r)
+				return
+			}
+			w.Write([]byte{0, 0, 0, 8, 'f', 't', 'y', 'p'})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+	v, err := newViewer("cameras.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.client.Transport.(*http.Transport).ResponseHeaderTimeout = time.Millisecond
+	raw := upstream.URL + go2rtcMasterPath + "?src=" + syntheticGo2RTCCamera + "&mp4=all"
+	if err := v.probeGo2RTCHLS(t.Context(), raw, syntheticGo2RTCCamera); err != nil {
+		t.Fatal(err)
+	}
+	if masters.Load() != 1 || playlists.Load() != 4 || fragments.Load() != 4 || inits.Load() != 2 {
+		t.Fatalf("unexpected requests: master=%d media=%d fragment=%d init=%d",
+			masters.Load(), playlists.Load(), fragments.Load(), inits.Load())
+	}
+}
+
+func TestGo2RTCProbeReopensAnExpiredSessionOnlyOnce(t *testing.T) {
+	var masters, assets atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case go2rtcMasterPath:
+			masters.Add(1)
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS=\"hvc1,opus\"\nhls/playlist.m3u8?id=Expires0")
+		case go2rtcMediaPath:
+			http.NotFound(w, r)
+		default:
+			assets.Add(1)
+			http.Error(w, "", http.StatusBadGateway)
+		}
+	}))
+	defer upstream.Close()
+	v, err := newViewer("cameras.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := upstream.URL + go2rtcMasterPath + "?src=" + syntheticGo2RTCCamera + "&mp4=all"
+	if err := v.probeGo2RTCHLS(t.Context(), raw, syntheticGo2RTCCamera); !errors.Is(err, errGo2RTCExpired) {
+		t.Fatalf("expected expired session, got %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := v.probeGo2RTCHLS(ctx, raw, syntheticGo2RTCCamera); err == nil {
+		t.Fatal("probe ignored a canceled request")
+	}
+	if masters.Load() != 2 || assets.Load() != 0 {
+		t.Fatalf("unexpected requests: master=%d assets=%d", masters.Load(), assets.Load())
+	}
+}
+
+func TestGo2RTCProbeRejectsCrossSessionOrUntrustedReferences(t *testing.T) {
+	for _, test := range []struct {
+		name, masterBody, mediaBody, codecs string
+		want                                error
+	}{
+		{name: "blank go2rtc master", want: errGo2RTCNoMaster},
+		{name: "audio only", masterBody: "hls/playlist.m3u8?id=gnr12345", codecs: "opus", want: errGo2RTCNoVideo},
+		{name: "foreign master reference", masterBody: "http://192.0.2.15/api/hls/playlist.m3u8?id=gnr12345", codecs: "hvc1,opus", want: errProbeOrigin},
+		{name: "cross-session fragment", masterBody: "hls/playlist.m3u8?id=gnr12345", codecs: "hvc1,opus",
+			mediaBody: "segment.m4s?id=gnr54321&n=0", want: errProbeOrigin},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var assets atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case go2rtcMasterPath:
+					if test.masterBody != "" {
+						fmt.Fprintf(w, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS=\"%s\"\n%s", test.codecs, test.masterBody)
+					}
+				case go2rtcMediaPath:
+					fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"init.mp4?id=gnr12345\"\n#EXTINF:0.5,\n"+
+						test.mediaBody)
+				default:
+					assets.Add(1)
+				}
+			}))
+			defer upstream.Close()
+			v, err := newViewer("cameras.json", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw := upstream.URL + go2rtcMasterPath + "?src=" + syntheticGo2RTCCamera + "&mp4=all"
+			if err := v.probeGo2RTCHLS(t.Context(), raw, syntheticGo2RTCCamera); !errors.Is(err, test.want) {
+				t.Fatalf("probe error %v, want %v", err, test.want)
+			}
+			if assets.Load() != 0 {
+				t.Fatal("probe attempted an unsafe asset")
+			}
+		})
 	}
 }

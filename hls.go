@@ -182,9 +182,13 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-	defer cancel()
 	root := reference == "index.m3u8" && r.Method == http.MethodGet
+	timeout := 25 * time.Second
+	if root && isGo2RTCCamera(id) {
+		timeout = 40 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
 	response, err := v.fetchHLS(ctx, r, fetchBase, upstream, playlist)
 	if err != nil {
 		if root && r.Context().Err() == nil {
@@ -237,7 +241,11 @@ func (v *viewer) fetchHLS(ctx context.Context, incoming *http.Request, base, cur
 		if rangeValue := incoming.Header.Get("Range"); !playlist && byteRange.MatchString(rangeValue) {
 			request.Header.Set("Range", rangeValue)
 		}
-		response, err := v.client.Do(request)
+		client := v.client
+		if go2rtc && current.String() == base.String() && v.go2rtcMasterClient != nil {
+			client = v.go2rtcMasterClient
+		}
+		response, err := client.Do(request)
 		if err != nil {
 			return nil, err
 		}
