@@ -6,11 +6,11 @@
 
 ## 直接接入小米摄像头
 
-1. 打开 NAS 应用，在「连接小米摄像头」点「安装并启动」。应用会自动下载并校验 EasyNVR 官方 Linux 安装包，在 NAS 上启动接入服务。以后 NAS 重启会恢复这项服务。
-2. 通过迅雷私有云的手机入口或已配置 HTTPS 的 NAS 入口，打开「授权米家账号」。用绑定摄像头的账号按提示登录，再选择摄像头。在电脑上可点「手机扫码继续」，扫码打开手机配置页。
+1. 打开 NAS 应用，在「连接小米摄像头」点「安装并启动」。商店安装包随附 go2rtc，应用校验后在 NAS 上启动接入服务，之后可随应用启动和停止。
+2. 通过迅雷私有云的手机入口或已配置 HTTPS 的 NAS 入口，打开「授权米家账号」。选择和米家一致的地区，用绑定摄像头的账号登录，按需完成图形验证码、短信或邮件验证。在电脑上可点「手机扫码继续」，扫码打开手机配置页。
 3. 应用验证视频分片后，点「查看直播」。如果摄像头有多路画面或暂时掉线，返回摄像头列表选择通道或重试。要录像时，先从「录像存储与设置」选择机械硬盘，再给对应摄像头开启自动录像。
 
-首次安装接入服务需要下载约 135～146 MB 并预留约 700 MB 系统盘空间。官方程序的多个服务运行在同一个私有网络命名空间，应用通过回环接口访问授权与媒体。所需 Linux 环境为 ARM64 或 x64、可用的 TUN 和非特权用户网络命名空间。网络隔离组件随应用自动安装到自己的目录。 [完整接入设计](docs/xiaomi-onboarding.md)
+支持 Linux ARM64 和 x64。接入服务使用 NAS 容器已有的局域网连接与小米服务通信，应用通过带认证的本机回环接口访问 go2rtc，系统无需配置 TUN 或额外容器。此前已启用的内置 EasyNVR 和手动 HLS 摄像头依原设置运行。自行从源码运行时，应用可在首次启用接入服务时从官方源下载约 5～6 MB 的二进制。 [完整接入设计](docs/xiaomi-onboarding.md)
 
 ## 添加已有的 HLS 通道
 
@@ -32,7 +32,7 @@
 
 ## 小米智能摄像机 3 云台版
 
-型号 `MJSXJ15CM` 对应米家型号 `chuangmi.camera.069a01`。EasyNVR 从 v7.7.417 起支持使用小米账号接入设备。先在 EasyNVR 中登录小米账号导入设备，确认通道能预览，再获取 HLS 分享地址。当前固件的直连播放及 HLS 导出需要在实际设备上验收。 [EasyNVR 版本记录](https://www.easynvr.com/changelog.html) · [小米设备规范](https://miot-spec.org/miot-spec-v2/instance?type=urn%3Amiot-spec-v2%3Adevice%3Acamera%3A0000A01C%3Achuangmi-069a01%3A4)
+型号 `MJSXJ15CM` 对应米家型号 `chuangmi.camera.069a01`，在 go2rtc 支持清单中使用 H.265 视频和 Opus 音频。请保持摄像头和 NAS 在同一个可通信的局域网，NAS 向小米服务取得连接所需的密钥。实际出画和手机解码仍取决于设备固件和播放器。 [go2rtc 机型清单](https://go2rtc.org/internal/xiaomi/DEVICES.html) · [米家接入说明](https://go2rtc.org/internal/xiaomi/)
 
 也可以用 go2rtc 先把摄像头的视频桥接为 RTSP，再把 RTSP 加入 EasyNVR 的 `PULL` 通道。需要兼容更多浏览器时，可在 go2rtc 的主机上转为 H.264 和 AAC。原始通道名为 `xiaomi_native` 时，可以这样增加兼容通道。 [go2rtc 兼容清单](https://go2rtc.org/internal/xiaomi/DEVICES.html) · [go2rtc FFmpeg 配置](https://go2rtc.org/internal/ffmpeg/)
 

@@ -19,7 +19,40 @@
     </header>
     <p id="provider-status" role="status" aria-live="polite"></p>
     <div><a id="provider-live" href="../" hidden>查看直播</a></div>
-    <iframe id="provider-widget" title="小米账号授权和设备选择" sandbox="allow-scripts allow-same-origin allow-forms"></iframe>
+    <section id="native-xiaomi" hidden>
+      <form id="xiaomi-login-form" autocomplete="off">
+        <h2>授权米家账号</h2>
+        <fieldset id="xiaomi-credentials">
+          <label>小米账号<input name="username" autocomplete="username" autocapitalize="off" required maxlength="256"></label>
+          <label>密码<input name="password" type="password" autocomplete="off" required maxlength="512"></label>
+          <label>米家地区<select name="region">
+            <option value="cn">中国大陆</option><option value="tw">中国台湾</option>
+            <option value="sg">新加坡 / 亚洲</option><option value="us">美国</option>
+            <option value="de">德国 / 欧洲</option><option value="in">印度</option>
+            <option value="i2">印度（其他区域）</option><option value="ru">俄罗斯</option>
+          </select></label>
+        </fieldset>
+        <fieldset id="xiaomi-challenge" hidden disabled>
+          <img id="xiaomi-captcha" alt="小米提供的图形验证码" hidden>
+          <label><span id="xiaomi-code-label">验证码</span><input name="code" autocomplete="one-time-code" autocapitalize="off" maxlength="24" required></label>
+          <p id="xiaomi-code-hint"></p>
+        </fieldset>
+        <div class="actions">
+          <button type="submit" id="xiaomi-authorize">登录并授权</button>
+          <button type="button" id="xiaomi-restart" class="secondary" hidden>重新登录</button>
+        </div>
+      </form>
+      <section id="xiaomi-authorized-devices" hidden aria-labelledby="xiaomi-device-title">
+        <h2 id="xiaomi-device-title">选择摄像头</h2>
+        <p>请保持摄像头在线，NAS 和摄像头需要能在同一局域网通信。</p>
+        <ul id="xiaomi-camera-list"></ul>
+        <div class="actions">
+          <button type="button" id="xiaomi-device-reload" class="secondary">刷新设备</button>
+          <button type="button" id="xiaomi-change-account" class="secondary">授权另一个账号</button>
+        </div>
+      </section>
+    </section>
+    <iframe id="provider-widget" title="小米账号授权和设备选择" sandbox="allow-scripts allow-same-origin allow-forms" hidden></iframe>
   </main>
 </body>
 </html>

@@ -145,6 +145,10 @@ func (v *viewer) stream(w http.ResponseWriter, r *http.Request) {
 	for _, camera := range cameras {
 		if camera.ID == id {
 			base, _ := parseHLSURL(camera.HLSURL)
+			if base == nil || isGo2RTCCamera(id) && (!isGo2RTCHLSBase(base) || base.Query().Get("src") != id) {
+				http.NotFound(w, r)
+				return
+			}
 			v.serveHLS(w, r, base, id)
 			return
 		}
@@ -153,15 +157,35 @@ func (v *viewer) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL, id string) {
-	upstream, playlist, err := v.openReference(base, id, r.PathValue("reference"))
+	reference := r.PathValue("reference")
+	fetchBase := base
+	if reference == "video-only.m3u8" && isGo2RTCCamera(id) && isGo2RTCHLSBase(base) {
+		alternate := *base
+		query := alternate.Query()
+		query.Set("mp4", "")
+		alternate.RawQuery = query.Encode()
+		fetchBase = &alternate
+		reference = "index.m3u8"
+	}
+	upstream, playlist, err := v.openReference(fetchBase, id, reference)
 	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	if isGo2RTCCamera(id) {
+		if !playlist {
+			v.serveGo2RTCAsset(w, r, base, upstream)
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	root := r.PathValue("reference") == "index.m3u8" && r.Method == http.MethodGet
-	response, err := v.fetchHLS(ctx, r, base, upstream, playlist)
+	root := reference == "index.m3u8" && r.Method == http.MethodGet
+	response, err := v.fetchHLS(ctx, r, fetchBase, upstream, playlist)
 	if err != nil {
 		if root && r.Context().Err() == nil {
 			v.observeCamera(id, base.String(), false)
@@ -193,10 +217,22 @@ func (v *viewer) serveHLS(w http.ResponseWriter, r *http.Request, base *url.URL,
 }
 
 func (v *viewer) fetchHLS(ctx context.Context, incoming *http.Request, base, current *url.URL, playlist bool) (*http.Response, error) {
+	go2rtc := isGo2RTCHLSBase(base)
 	for attempt := 0; ; attempt++ {
 		request, err := http.NewRequestWithContext(ctx, incoming.Method, current.String(), nil)
 		if err != nil {
 			return nil, err
+		}
+		if go2rtc {
+			if current.String() != base.String() {
+				_, _, valid := go2rtcHLSAsset(base, current)
+				if !valid || playlist != (current.Path == go2rtcMediaPath) {
+					return nil, errors.New("go2rtc HLS reference is outside the managed media paths")
+				}
+			}
+			if v.go2rtc != nil && !v.go2rtc.authorize(request) {
+				return nil, errors.New("go2rtc HLS origin does not belong to the managed process")
+			}
 		}
 		if rangeValue := incoming.Header.Get("Range"); !playlist && byteRange.MatchString(rangeValue) {
 			request.Header.Set("Range", rangeValue)

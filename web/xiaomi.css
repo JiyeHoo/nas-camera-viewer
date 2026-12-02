@@ -56,6 +56,33 @@ a {
   text-decoration: none;
 }
 
+#native-xiaomi {
+  width: min(100%, 480px);
+  margin: 0 auto;
+}
+
+h2 { font-size: 19px; margin-block: 0 10px; }
+
+form, #xiaomi-authorized-devices {
+  border: 1px solid GrayText;
+  border-radius: 12px;
+  padding: clamp(14px, 4vw, 24px);
+}
+
+fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+label { display: grid; gap: 4px; margin-bottom: 12px; }
+input, select, button { font: inherit; min-height: 44px; border-radius: 8px; padding-inline: 10px; }
+input, select { max-width: 100%; color: CanvasText; background: Canvas; border: 1px solid GrayText; }
+button { border: 1px solid #1d5ef0; background: #1d5ef0; color: white; cursor: pointer; }
+button[disabled] { opacity: .65; cursor: default; }
+button.secondary { background: Canvas; color: CanvasText; border-color: GrayText; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+#xiaomi-captcha:not([hidden]) { display: block; max-width: 100%; margin-block: 8px; }
+#xiaomi-camera-list { list-style: none; padding: 0; }
+#xiaomi-camera-list li { display: flex; align-items: center; gap: 12px; justify-content: space-between; padding-block: 8px; border-bottom: 1px solid GrayText; }
+#xiaomi-camera-list li span { overflow-wrap: anywhere; }
+#xiaomi-camera-list button { flex-shrink: 0; }
+
 iframe {
   flex: 1;
   width: 100%;

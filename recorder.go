@@ -214,6 +214,7 @@ func (r *recorder) update(job *recorderJob, state, message string) {
 type recorderCapture struct {
 	slice    *recordingFile
 	seen     map[uint64]string
+	go2rtc   *go2rtcRecorderSession
 	sequence uint64
 	haveLast bool
 	discont  uint64
@@ -223,12 +224,16 @@ type recorderCapture struct {
 
 func (r *recorder) capture(ctx context.Context, job *recorderJob) {
 	base, err := parseHLSURL(job.camera.HLSURL)
-	if err != nil {
+	managed := isGo2RTCCamera(job.camera.ID)
+	if err != nil || managed && (!isGo2RTCHLSBase(base) || base.Query().Get("src") != job.camera.ID) {
 		r.update(job, "error", "请检查 EasyNVR HLS 地址")
 		<-ctx.Done()
 		return
 	}
 	active := &recorderCapture{seen: make(map[uint64]string)}
+	if managed {
+		active.go2rtc = &go2rtcRecorderSession{}
+	}
 	defer r.finalize(active)
 	retry := []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second}
 	failures := 0
@@ -268,8 +273,8 @@ func (r *recorder) capture(ctx context.Context, job *recorderJob) {
 	}
 }
 
-func (r *recorder) fetchRecordingPlaylist(ctx context.Context, base *url.URL) (recorderPlaylist, *url.URL, error) {
-	current := base
+func (r *recorder) fetchRecordingPlaylist(ctx context.Context, base, start *url.URL) (recorderPlaylist, *url.URL, error) {
+	current := start
 	for depth := 0; depth < 4; depth++ {
 		request := &http.Request{Method: http.MethodGet, Header: make(http.Header)}
 		response, err := r.viewer.fetchHLS(ctx, request, base, current, true)
@@ -320,7 +325,21 @@ func (r *recorder) capturePoll(ctx context.Context, job *recorderJob, base *url.
 	if cfg.RecordingsDir == "" {
 		return 0, errors.New("尚未选择录像存储目录")
 	}
-	list, current, err := r.fetchRecordingPlaylist(ctx, base)
+	var list recorderPlaylist
+	var current *url.URL
+	var err error
+	if active.go2rtc != nil {
+		var restarted bool
+		list, current, restarted, err = active.go2rtc.playlist(ctx, r, base)
+		if restarted {
+			r.finalize(active)
+			clear(active.seen)
+			active.haveLast = false
+			active.end = time.Time{}
+		}
+	} else {
+		list, current, err = r.fetchRecordingPlaylist(ctx, base, base)
+	}
 	if err != nil {
 		return 0, err
 	}

@@ -46,6 +46,7 @@ func (v *viewer) registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+prefix+"setup/xiaomi", sameOrigin(v.xiaomiSetupStart))
 	mux.HandleFunc("GET "+prefix+"setup/xiaomi/devices", v.xiaomiSetupDevices)
 	mux.HandleFunc("POST "+prefix+"setup/xiaomi/devices", sameOrigin(v.importXiaomiSetupDevices))
+	mux.HandleFunc("POST "+prefix+"setup/xiaomi/authorize", sameOrigin(v.go2rtcAuthorize))
 	v.registerXiaomiProvider(mux)
 }
 

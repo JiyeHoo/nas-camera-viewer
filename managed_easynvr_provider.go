@@ -17,11 +17,11 @@ func (v *viewer) registerXiaomiProvider(mux *http.ServeMux) {
 	prefix := v.mount + "/xiaomi-provider"
 	page := v.static("web/xiaomi.html", "text/html; charset=utf-8")
 	mux.HandleFunc("GET "+prefix+"/{$}", func(w http.ResponseWriter, r *http.Request) {
-		if v.managed == nil || v.managed.state().Phase != "ready" {
+		if v.currentXiaomiSetup().Phase != "ready" {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; frame-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
 		page(w, r)
 	})
 	mux.HandleFunc("GET "+prefix+"/widget.js", v.static("web/xiaomi.js", "text/javascript; charset=utf-8"))

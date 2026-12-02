@@ -30,12 +30,15 @@ var assets embed.FS
 var mountPattern = regexp.MustCompile(`^(?:/[A-Za-z0-9_-]+)*$`)
 
 type viewer struct {
-	configPath string
-	mount      string
-	sealer     cipher.AEAD
-	client     *http.Client
-	app        *application
-	managed    *managedEasyNVR
+	configPath  string
+	mount       string
+	sealer      cipher.AEAD
+	client      *http.Client
+	app         *application
+	managed     *managedEasyNVR
+	go2rtc      *managedGo2RTC
+	go2rtcLive  go2rtcLiveCache
+	go2rtcSetup go2rtcSetupClient
 }
 
 func main() {
@@ -47,6 +50,7 @@ func main() {
 	recordingsDir := flag.String("recordings-dir", "", "default recording workspace")
 	allowedRoots := flag.String("allowed-roots", "", "comma-separated authorized storage roots")
 	managedEasyNVR := flag.Bool("managed-easynvr", true, "offer automatic EasyNVR hosting for Xiaomi onboarding")
+	managedGo2RTC := flag.Bool("managed-go2rtc", true, "enable the native Xiaomi connection service")
 	flag.Parse()
 
 	addr, err := netip.ParseAddr(*host)
@@ -79,6 +83,10 @@ func main() {
 	if *managedEasyNVR {
 		viewer.managed = newManagedEasyNVR(homePath, *mount)
 	}
+	if *managedGo2RTC {
+		viewer.go2rtc = newManagedGo2RTC(homePath, *mount)
+		viewer.go2rtcSetup.regionFile = filepath.Join(homePath, "go2rtc-region.json")
+	}
 	server := &http.Server{
 		Addr:              net.JoinHostPort(*host, strconv.Itoa(*port)),
 		Handler:           viewer.routes(),
@@ -104,6 +112,9 @@ func (v *viewer) serve(server *http.Server) error {
 	if v.managed != nil {
 		v.managed.restore(lifetime)
 	}
+	if v.go2rtc != nil {
+		v.go2rtc.restore(lifetime)
+	}
 	exit := make(chan error, 1)
 	go func() { exit <- server.Serve(listener) }()
 	log.Printf("camera viewer listening on %s%s/", listener.Addr(), v.mount)
@@ -125,6 +136,9 @@ func (v *viewer) serve(server *http.Server) error {
 	}
 	if v.managed != nil {
 		v.managed.wait(deadline)
+	}
+	if v.go2rtc != nil {
+		v.go2rtc.wait(deadline)
 	}
 	v.client.CloseIdleConnections()
 	if errors.Is(err, http.ErrServerClosed) {

@@ -181,7 +181,7 @@ function streamPlayback(video, source, {mode = 'hls', live = false, stateChange}
   };
   const arm = () => {
     clear();
-    timer = setTimeout(() => failure('连接超时。请检查 EasyNVR 通道和分享地址。'), 27000);
+    timer = setTimeout(() => failure(), 27000);
   };
   const handlers = {
     loadeddata() { video.classList.add('is-ready'); },
@@ -355,18 +355,32 @@ function cameraFeed(camera, quad) {
     open.setAttribute('aria-label',`放大${camera.name}`);
     frame.append(open);
   }
-  return {feed, start() {
-    feed.player = streamPlayback(video,`./streams/${encodeURIComponent(camera.id)}/index.m3u8`, {live:true, stateChange(status, reason) {
+  const directXiaomi = /^go2rtc-[a-f0-9]{24}$/.test(camera.id);
+  const mountPlayer = compatibility => {
+    const playlist = compatibility ? 'video-only.m3u8' : 'index.m3u8';
+    feed.player = streamPlayback(video,`./streams/${encodeURIComponent(camera.id)}/${playlist}`, {live:true, stateChange(status, reason) {
+      if (status === 'error' && directXiaomi && !compatibility) {
+        queueMicrotask(() => {
+          if (feeds.get(camera.id) !== feed) return;
+          feed.player?.destroy();
+          mountPlayer(true);
+        });
+        return;
+      }
       feed.status = status;
       streamStates.set(camera.id,status);
       overlay.hidden = status === 'playing' || status === 'paused' || status === 'waiting' && video.classList.contains('is-ready');
       hint.textContent = statusText[status] || '';
-      detail.textContent = status === 'error' && !quad ? (reason || '确认 EasyNVR 通道在线、HLS 分享有效，并检查是否使用 H.264 视频和 AAC 音频。') : '';
+      const advice = directXiaomi
+        ? '确认摄像头在线。部分浏览器需要设备支持 H.265 解码。'
+        : '确认 EasyNVR 通道和 HLS 分享地址可用，并检查是否使用 H.264 视频和 AAC 音频。';
+      detail.textContent = status === 'error' && !quad ? (reason || advice) : '';
       play.hidden = quad || status !== 'tap';
       paintLiveControls();
       paintCameraStatuses();
     }});
-  }};
+  };
+  return {feed, start() { mountPlayer(false); }};
 }
 
 let feedSignature;
@@ -949,12 +963,12 @@ const xiaomiResume = `camera-viewer-xiaomi:${appRootURL.pathname}`;
 const maxXiaomiSelection = 5;
 const xiaomiPhases = {
   checking: ['正在检查服务', 'brand'],
-  available: ['准备 EasyNVR 服务', 'brand', '安装并启动'],
-  installing: ['正在安装 EasyNVR', 'brand'],
-  starting: ['正在启动 EasyNVR', 'brand'],
-  ready: ['EasyNVR 服务已就绪', 'ok'],
+  available: ['准备小米接入服务', 'brand', '安装并启动'],
+  installing: ['正在安装接入服务', 'brand'],
+  starting: ['正在启动接入服务', 'brand'],
+  ready: ['接入服务已就绪', 'ok'],
   unavailable: ['这台 NAS 暂时无法自动连接小米摄像头', 'warn'],
-  error: ['暂时无法连接 EasyNVR', 'warn', '重试'],
+  error: ['接入服务暂不可用', 'warn', '重试'],
 };
 const xiaomi = {generation:0, phase:'checking', selected:new Set(), items:[], poll:0, checking:false};
 const xiaomiDialog = $('xiaomi-dialog');
@@ -1060,7 +1074,7 @@ async function syncXiaomi() {
       const selectable = new Set(xiaomi.items.filter(item => !item.added).map(item => item.id));
       xiaomi.selected = new Set([...xiaomi.selected].filter(id => selectable.has(id)));
       renderXiaomiDevices();
-      message('xiaomi-device-status',selectable.size > maxXiaomiSelection ? '每次最多添加 5 路。' : selectable.size ? '' : xiaomi.items.length ? '这些摄像头已添加。' : '暂未找到摄像头。请确认在 EasyNVR 完成米家授权，再更新设备列表。');
+      message('xiaomi-device-status',selectable.size > maxXiaomiSelection ? '每次最多添加 5 路。' : selectable.size ? '' : xiaomi.items.length ? '这些摄像头已添加。' : '暂未找到摄像头。请完成米家授权，再更新设备列表。');
     } catch (error) {
       if (generation !== xiaomi.generation || !xiaomiDialog.open) return;
       message('xiaomi-device-status',error.message);
@@ -1119,7 +1133,7 @@ function startXiaomi() {
   return pending($('xiaomi-start'),async () => {
     xiaomi.starting = true;
     message('xiaomi-error');
-    paintXiaomiStatus({phase:'installing',message:'NAS 正在准备官方 EasyNVR 服务。可以关闭窗口，稍后回来查看进度。'});
+    paintXiaomiStatus({phase:'installing',message:'NAS 正在准备接入服务。可以关闭窗口，稍后回来查看进度。'});
     queueXiaomiStatus();
     try {
       const data = await api(xiaomiPath,{method:'POST',json:{}});
@@ -1218,7 +1232,7 @@ function restoreXiaomiAfterAuth() {
   const setup = url.searchParams.getAll('setup');
   const scan = setup.length === 1 && setup[0] === 'xiaomi';
   const cameras = url.searchParams.getAll('camera');
-  const managedCamera = cameras.length === 1 && /^xiaomi-[a-f0-9]{24}$/.test(cameras[0]) ? cameras[0] : '';
+  const managedCamera = cameras.length === 1 && /^(?:xiaomi|go2rtc)-[a-f0-9]{24}$/.test(cameras[0]) ? cameras[0] : '';
   let resume = false;
   try {
     const expiry = Number(sessionStorage.getItem(xiaomiResume));

@@ -29,6 +29,7 @@ type easyNVRSetupStatus struct {
 	Phase    string `json:"phase"`
 	Message  string `json:"message"`
 	SetupURL string `json:"setupUrl,omitempty"`
+	Provider string `json:"provider,omitempty"`
 }
 
 type managedEasyNVR struct {
@@ -47,11 +48,7 @@ type managedEasyNVR struct {
 var easyNVRUnavailable = easyNVRSetupStatus{Phase: "unavailable", Message: "这台设备暂不支持应用内的小米接入。"}
 
 func (v *viewer) xiaomiSetupStatus(w http.ResponseWriter, _ *http.Request) {
-	status := easyNVRUnavailable
-	if v.managed != nil {
-		status = v.managed.state()
-	}
-	writeJSON(w, http.StatusOK, status)
+	writeJSON(w, http.StatusOK, v.currentXiaomiSetup())
 }
 
 func (v *viewer) xiaomiSetupStart(w http.ResponseWriter, r *http.Request) {
@@ -59,11 +56,28 @@ func (v *viewer) xiaomiSetupStart(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &request) {
 		return
 	}
-	status := easyNVRUnavailable
-	if v.managed != nil {
+	status := v.currentXiaomiSetup()
+	if status.Provider == "go2rtc" {
+		status = v.go2rtc.start()
+		status.Provider = "go2rtc"
+	} else if v.managed != nil {
 		status = v.managed.start()
 	}
 	writeJSON(w, http.StatusAccepted, status)
+}
+
+func (v *viewer) currentXiaomiSetup() easyNVRSetupStatus {
+	if v.go2rtc != nil {
+		status := v.go2rtc.state()
+		if status.Phase != "unavailable" {
+			status.Provider = "go2rtc"
+			return status
+		}
+	}
+	if v.managed != nil {
+		return v.managed.state()
+	}
+	return easyNVRUnavailable
 }
 
 func newManagedEasyNVR(home, mount string) *managedEasyNVR {

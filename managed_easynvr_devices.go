@@ -20,6 +20,10 @@ type xiaomiSetupDevice struct {
 }
 
 func (v *viewer) xiaomiSetupDevices(w http.ResponseWriter, r *http.Request) {
+	if v.currentXiaomiSetup().Provider == "go2rtc" {
+		v.go2rtcDevices(w, r)
+		return
+	}
 	if v.managed == nil || v.managed.state().Phase != "ready" {
 		replyError(w, http.StatusConflict, "请先启动小米摄像头接入服务。")
 		return
@@ -51,6 +55,10 @@ func (v *viewer) xiaomiSetupDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (v *viewer) importXiaomiSetupDevices(w http.ResponseWriter, r *http.Request) {
+	if v.currentXiaomiSetup().Provider == "go2rtc" {
+		v.go2rtcImport(w, r)
+		return
+	}
 	var request struct {
 		IDs []string `json:"ids"`
 	}
@@ -214,6 +222,9 @@ func localXiaomiCameraID(id string) string {
 }
 
 func isLocalXiaomiCamera(id string) bool {
+	if isGo2RTCCamera(id) {
+		return true
+	}
 	fingerprint, found := strings.CutPrefix(id, "xiaomi-")
 	if !found || len(fingerprint) != 24 {
 		return false
