@@ -26,9 +26,9 @@
 
 ## 准备 EasyNVR 播放源
 
-1. 在 EasyNVR 的流媒体配置中启用 HLS。实测 v7.7.423 的 Linux ARM64 安装包默认关闭 HLS，配置文件 `configs/sms.toml` 中的 `[hlsConfig].enable` 需要改为 `true` 并应用设置。 [EasyNVR 系统设置手册](https://www.easynvr.com/doc/easynvr_use.html#_1-%E5%9F%BA%E7%A1%80%E9%85%8D%E7%BD%AE)
+1. 在 EasyNVR 的「基础配置 → 分发与录像」启用 HLS。实测 v7.7.423 的 Linux ARM64 安装包默认关闭 HLS，对应 `configs/sms.toml` 中的 `[hlsConfig].enable`。 [EasyNVR 系统设置手册](https://www.easynvr.com/doc/easynvr_use.html#_1-%E5%9F%BA%E7%A1%80%E9%85%8D%E7%BD%AE)
 2. 在「设备列表 → 通道列表 → 直播预览」确认画面，选择 HLS。在提供「视频广场」的版本中，可从对应通道的直播界面切换到 HLS。 [EasyNVR 通道操作手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=22) · [视频广场手册](https://www.tsingsee.com/download/easynvr/EasyNVR-yj.pdf#page=11)
-3. 复制 HLS 播放列表的原始 `.m3u8` 地址。如果「直播共享」给出的是网页地址，可在播放 HLS 时从浏览器开发者工具的「网络」面板找出 `.m3u8` 请求。 [EasyNVR 直播共享手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=25)
+3. 在 v7.7.423 的通道页打开「直播分享」，选择有效时间，从 HLS 一行复制 `.m3u8` 地址。需要持续观看时可选「永久」，保留 EasyNVR 拉流鉴权，并将分享地址保存在 NAS 的 `cameras.json`。其他版本可以从浏览器开发者工具的「网络」面板找出 HLS 播放时请求的 `.m3u8` 地址。 [EasyNVR 直播共享手册](https://www.tsingsee.com/uploadfile/202512/1766483795.pdf#page=25)
 4. 在 NAS 上确认地址返回的第一行是 `#EXTM3U`，并确认视频分片可取到。跨浏览器观看优先用 H.264 视频和 AAC 音频。 [EasyNVR 编码规格](https://www.easynvr.com/download.html)
 
 ## 小米智能摄像机 3 云台版
